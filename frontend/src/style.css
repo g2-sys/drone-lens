@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Global resets for mobile GCS */
+html, body {
+  @apply h-full overflow-hidden;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+#app {
+  @apply h-full flex flex-col;
+}
+
+/* Leaflet overrides for dark theme */
+.leaflet-container {
+  background: #0f1117 !important;
+}
+
+.leaflet-control-zoom a {
+  @apply bg-drone-surface text-drone-text border-drone-border !important;
+}
+
+.leaflet-control-attribution {
+  display: none !important;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 4px;
+}
+
+::-webkit-scrollbar-track {
+  @apply bg-drone-bg;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-drone-border rounded;
+}

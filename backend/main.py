@@ -1,0 +1,160 @@
+"""DroneLens backend entry point."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from core.config import init_config, get_config
+from core.mavlink_manager import init_mavlink_manager
+from services.telemetry_service import TelemetryService
+from services.mission_service import MissionService
+from services.param_service import ParamService
+from services.fence_service import FenceService
+from services.calibration_service import CalibrationService
+from services.log_service import LogService
+from services.joystick_service import JoystickService
+from api.ws_telemetry import router as ws_telemetry_router, telemetry_broadcast_loop, set_joystick_service
+from api.routes_command import router as command_router
+from api.routes_status import router as status_router
+from api.routes_mission import router as mission_router, set_mission_service
+from api.routes_params import router as params_router, set_param_service
+from api.routes_fence import router as fence_router, set_fence_service
+from api.routes_calibration import router as calibration_router, set_calibration_service
+from api.routes_logs import router as logs_router, set_log_service
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger("dronelens")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup and shutdown lifecycle."""
+    config = get_config()
+
+    # Initialize MAVLink connection
+    mav_manager = init_mavlink_manager(config.mavlink)
+    try:
+        mav_manager.connect()
+    except Exception:
+        logger.error(
+            "Failed to connect to MAVLink at %s. "
+            "Continuing without connection — will retry on requests.",
+            config.mavlink.connection,
+        )
+
+    # Start telemetry service
+    telemetry_svc = TelemetryService(mav_manager)
+    if mav_manager.is_connected:
+        telemetry_svc.start()
+
+    # Initialize mission service
+    mission_svc = MissionService(mav_manager)
+    set_mission_service(mission_svc)
+
+    # Initialize param service
+    param_svc = ParamService(mav_manager)
+    set_param_service(param_svc)
+    param_svc.load_cache()
+
+    # Initialize fence service
+    fence_svc = FenceService(mav_manager, param_svc)
+    set_fence_service(fence_svc)
+
+    # Initialize calibration service
+    cal_svc = CalibrationService(mav_manager)
+    set_calibration_service(cal_svc)
+    if mav_manager.is_connected:
+        cal_svc.register_handlers()
+
+    # Initialize log service
+    log_svc = LogService(mav_manager)
+    set_log_service(log_svc)
+
+    # Initialize joystick service
+    joystick_svc = JoystickService(mav_manager)
+    set_joystick_service(joystick_svc)
+
+    # Start background tasks
+    tasks = []
+    if mav_manager.is_connected:
+        tasks.append(asyncio.create_task(mav_manager.start()))
+    tasks.append(asyncio.create_task(telemetry_broadcast_loop()))
+    tasks.append(asyncio.create_task(joystick_svc.start_override_loop()))
+
+    logger.info("DroneLens backend started on %s:%d", config.server.host, config.server.port)
+
+    yield
+
+    # Shutdown
+    await joystick_svc.stop()
+    for task in tasks:
+        task.cancel()
+    if mav_manager.is_connected:
+        await mav_manager.stop()
+    logger.info("DroneLens backend stopped")
+
+
+def create_app() -> FastAPI:
+    """Create and configure the FastAPI application."""
+    # Load config before creating app
+    init_config()
+
+    app = FastAPI(
+        title="DroneLens",
+        description="Lean web GCS for ArduPilot drones",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    # CORS — allow the frontend dev server
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # API routes
+    app.include_router(ws_telemetry_router)
+    app.include_router(command_router)
+    app.include_router(status_router)
+    app.include_router(mission_router)
+    app.include_router(params_router)
+    app.include_router(fence_router)
+    app.include_router(calibration_router)
+    app.include_router(logs_router)
+
+    # Serve built frontend (if it exists)
+    frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"
+    if frontend_dist.is_dir():
+        app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
+
+    return app
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    config = get_config()
+    uvicorn.run(
+        "main:app",
+        host=config.server.host,
+        port=config.server.port,
+        reload=False,
+        log_level="info",
+    )

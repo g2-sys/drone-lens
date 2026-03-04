@@ -1,0 +1,81 @@
+# DroneLens Configuration
+# Copy this file to config.yaml and edit for your setup
+
+mavlink:
+  # Serial connection to flight controller
+  # For direct UART on Jetson: "/dev/ttyTHS1" (UART2) or "/dev/ttyTHS0"
+  # For USB: "/dev/ttyACM0" or "/dev/ttyUSB0"
+  # For UDP (SITL or mavlink-router): "udpin:0.0.0.0:14550"
+  # For TCP: "tcp:127.0.0.1:5760"
+  connection: "/dev/ttyTHS1"
+  baud: 921600
+  source_system: 255
+  source_component: 190
+
+video:
+  enabled: true
+  # Source type: "rtsp", "csi", "usb", "webrtc"
+  #   rtsp - RTSP IP camera (GStreamer rtspsrc → NVENC → WebRTC)
+  #   csi  - Jetson CSI camera (nvarguscamerasrc → NVENC → WebRTC)
+  #   usb  - USB camera (v4l2src → NVENC → WebRTC)
+  #   webrtc - Existing external WebRTC stream (passthrough, no GStreamer)
+  source_type: "rtsp"
+
+  # --- RTSP source settings ---
+  rtsp_uri: "rtsp://192.168.1.100:8554/cam"
+
+  # --- CSI source settings (Jetson) ---
+  csi_sensor_id: 0
+  csi_width: 1280
+  csi_height: 720
+  csi_framerate: 30
+
+  # --- USB source settings ---
+  usb_device: "/dev/video0"
+
+  # --- External WebRTC passthrough ---
+  # Used when source_type is "webrtc" (e.g., your existing C2 WebRTC stream)
+  webrtc_url: "http://127.0.0.1:8889"
+
+  # --- GStreamer encoding (for rtsp/csi/usb sources) ---
+  # "nvv4l2h264enc" = Jetson HW-accelerated (NVENC), recommended
+  # "x264enc" = Software fallback (slower, higher CPU)
+  encoder: "nvv4l2h264enc"
+  bitrate: 2000000         # 2 Mbps
+
+  # WebRTC signaling is served on the main backend WebSocket at /ws/video
+
+server:
+  host: "0.0.0.0"
+  port: 8080
+
+map:
+  # Path to MBTiles file for offline satellite imagery
+  offline_tiles: "/opt/dronelens/tiles/satellite.mbtiles"
+  # Default map center (used when no GPS fix yet)
+  default_lat: 32.0
+  default_lng: 34.8
+  default_zoom: 15
+
+telemetry:
+  # How often to push telemetry to the browser (Hz)
+  push_rate_hz: 10
+
+joystick:
+  # Joystick is always OFF by default at startup (safety)
+  # This just controls whether the feature is available
+  enabled: true
+  # RC_CHANNELS_OVERRIDE send rate
+  rate_hz: 20
+  # Channel mapping: which joystick axis maps to which RC channel
+  # Left stick:  x=yaw (ch4), y=throttle (ch3)
+  # Right stick: x=roll (ch1), y=pitch (ch2)
+  channel_map:
+    left_x: 4    # Yaw
+    left_y: 3    # Throttle
+    right_x: 1   # Roll
+    right_y: 2   # Pitch
+
+logs:
+  # Where to store downloaded DataFlash logs on the Jetson
+  storage_path: "/opt/dronelens/logs"

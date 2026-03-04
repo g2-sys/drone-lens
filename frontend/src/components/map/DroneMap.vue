@@ -1,0 +1,207 @@
+<script setup lang="ts">
+import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { useTelemetry } from '@/composables/useTelemetry'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+
+const telemetry = useTelemetry()
+const mapContainer = ref<HTMLElement | null>(null)
+
+let map: L.Map | null = null
+let droneMarker: L.Marker | null = null
+let homeMarker: L.Marker | null = null
+let trailLine: L.Polyline | null = null
+let trailPoints: L.LatLng[] = []
+let userHasPanned = false
+let panTimeout: ReturnType<typeof setTimeout> | null = null
+
+const MAX_TRAIL_POINTS = 500
+
+// Drone SVG icon that rotates with heading
+function createDroneIcon(heading: number): L.DivIcon {
+  return L.divIcon({
+    className: 'drone-marker',
+    html: `
+      <div style="transform: rotate(${heading}deg); width: 40px; height: 40px;">
+        <svg viewBox="0 0 40 40" width="40" height="40" xmlns="http://www.w3.org/2000/svg">
+          <!-- Direction arrow -->
+          <polygon points="20,4 14,18 20,14 26,18" fill="#3b82f6" stroke="#1d4ed8" stroke-width="1"/>
+          <!-- Center body -->
+          <circle cx="20" cy="20" r="5" fill="#3b82f6" stroke="#1d4ed8" stroke-width="1.5"/>
+          <!-- Arms -->
+          <line x1="20" y1="15" x2="20" y2="8" stroke="#60a5fa" stroke-width="1.5"/>
+          <line x1="20" y1="25" x2="20" y2="32" stroke="#60a5fa" stroke-width="1.5"/>
+          <line x1="15" y1="20" x2="8" y2="20" stroke="#60a5fa" stroke-width="1.5"/>
+          <line x1="25" y1="20" x2="32" y2="20" stroke="#60a5fa" stroke-width="1.5"/>
+          <!-- Motors -->
+          <circle cx="20" cy="8" r="4" fill="none" stroke="#60a5fa" stroke-width="1" opacity="0.7"/>
+          <circle cx="20" cy="32" r="4" fill="none" stroke="#60a5fa" stroke-width="1" opacity="0.7"/>
+          <circle cx="8" cy="20" r="4" fill="none" stroke="#60a5fa" stroke-width="1" opacity="0.7"/>
+          <circle cx="32" cy="20" r="4" fill="none" stroke="#60a5fa" stroke-width="1" opacity="0.7"/>
+        </svg>
+      </div>
+    `,
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
+  })
+}
+
+const homeIcon = L.divIcon({
+  className: 'home-marker',
+  html: `
+    <div style="width: 24px; height: 24px;">
+      <svg viewBox="0 0 24 24" width="24" height="24" xmlns="http://www.w3.org/2000/svg">
+        <path d="M12 3L2 12h3v8h6v-6h2v6h6v-8h3L12 3z" fill="#22c55e" stroke="#15803d" stroke-width="1"/>
+      </svg>
+    </div>
+  `,
+  iconSize: [24, 24],
+  iconAnchor: [12, 24],
+})
+
+function initMap() {
+  if (!mapContainer.value) return
+
+  map = L.map(mapContainer.value, {
+    center: [32.0, 34.8],
+    zoom: 15,
+    zoomControl: false,
+    attributionControl: false,
+  })
+
+  // Tile layer — use OSM as default, will be replaced with offline MBTiles later
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+  }).addTo(map)
+
+  // Add zoom control to bottom-right (better for mobile)
+  L.control.zoom({ position: 'bottomright' }).addTo(map)
+
+  // Track when user manually pans the map
+  map.on('dragstart', () => {
+    userHasPanned = true
+    if (panTimeout) clearTimeout(panTimeout)
+    // Auto-recenter after 10 seconds of no interaction
+    panTimeout = setTimeout(() => {
+      userHasPanned = false
+    }, 10000)
+  })
+
+  // Trail line
+  trailLine = L.polyline([], {
+    color: '#3b82f6',
+    weight: 2,
+    opacity: 0.6,
+    dashArray: '4 4',
+  }).addTo(map)
+}
+
+function updateDronePosition() {
+  if (!map) return
+
+  const lat = telemetry.lat
+  const lng = telemetry.lng
+  const heading = telemetry.heading
+
+  // Skip if no valid position
+  if (lat === 0 && lng === 0) return
+
+  const pos = L.latLng(lat, lng)
+
+  // Update or create drone marker
+  if (!droneMarker) {
+    droneMarker = L.marker(pos, { icon: createDroneIcon(heading) }).addTo(map)
+    // Center map on first valid position
+    map.setView(pos, 17)
+    userHasPanned = false
+  } else {
+    droneMarker.setLatLng(pos)
+    droneMarker.setIcon(createDroneIcon(heading))
+  }
+
+  // Update trail
+  trailPoints.push(pos)
+  if (trailPoints.length > MAX_TRAIL_POINTS) {
+    trailPoints = trailPoints.slice(-MAX_TRAIL_POINTS)
+  }
+  trailLine?.setLatLngs(trailPoints)
+
+  // Follow drone (unless user has panned)
+  if (!userHasPanned) {
+    map.panTo(pos, { animate: true, duration: 0.3 })
+  }
+}
+
+function updateHomePosition() {
+  if (!map) return
+
+  const lat = telemetry.homeLat
+  const lng = telemetry.homeLng
+
+  if (lat === 0 && lng === 0) return
+
+  const pos = L.latLng(lat, lng)
+
+  if (!homeMarker) {
+    homeMarker = L.marker(pos, { icon: homeIcon }).addTo(map)
+  } else {
+    homeMarker.setLatLng(pos)
+  }
+}
+
+function recenterMap() {
+  if (!map || !droneMarker) return
+  userHasPanned = false
+  map.setView(droneMarker.getLatLng(), map.getZoom(), { animate: true })
+}
+
+// Watch telemetry changes
+watch(
+  () => [telemetry.lat, telemetry.lng, telemetry.heading],
+  () => updateDronePosition(),
+)
+
+watch(
+  () => [telemetry.homeLat, telemetry.homeLng],
+  () => updateHomePosition(),
+)
+
+onMounted(() => {
+  initMap()
+})
+
+onUnmounted(() => {
+  if (panTimeout) clearTimeout(panTimeout)
+  map?.remove()
+  map = null
+})
+
+defineExpose({ recenterMap })
+</script>
+
+<template>
+  <div class="relative w-full h-full">
+    <div ref="mapContainer" class="w-full h-full" />
+
+    <!-- Recenter button -->
+    <button
+      v-if="userHasPanned"
+      class="absolute top-3 right-3 z-[1000] bg-drone-surface/90 border border-drone-border rounded-lg p-2 text-drone-accent shadow-lg"
+      @click="recenterMap"
+    >
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+      </svg>
+    </button>
+  </div>
+</template>
+
+<style>
+/* Override Leaflet styles for dark theme */
+.drone-marker,
+.home-marker {
+  background: none !important;
+  border: none !important;
+}
+</style>

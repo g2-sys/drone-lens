@@ -1,0 +1,25 @@
+[Unit]
+Description=DroneLens - Web GCS for ArduPilot
+After=network.target
+
+[Service]
+Type=simple
+User=dronelens
+Group=dronelens
+WorkingDirectory=/opt/dronelens/backend
+ExecStart=/opt/dronelens/backend/venv/bin/python main.py
+Restart=always
+RestartSec=5
+Environment=DRONELENS_CONFIG=/etc/dronelens/config.yaml
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/dronelens/logs
+ProtectHome=true
+
+# Allow serial port access
+SupplementaryGroups=dialout video
+
+[Install]
+WantedBy=multi-user.target

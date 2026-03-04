@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+backend/venv/
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Config (contains local settings)
+config.yaml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Environment
+.env
+.env.local
+
+# Downloaded drone logs
+/opt/dronelens/logs/
+
+# Offline map tiles (too large for git)
+*.mbtiles
