@@ -11,6 +11,7 @@ build/
 # Node / Frontend
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
 
 # Config (contains local settings)
 config.yaml

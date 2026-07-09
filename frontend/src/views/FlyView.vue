@@ -8,12 +8,14 @@ import AttitudeIndicator from '@/components/hud/AttitudeIndicator.vue'
 import CompassRing from '@/components/hud/CompassRing.vue'
 import TelemetryStrip from '@/components/hud/TelemetryStrip.vue'
 import ModeSelector from '@/components/controls/ModeSelector.vue'
+import VideoPanel from '@/components/video/VideoPanel.vue'
 
 const telemetry = useTelemetry()
 const api = useApi()
 const toast = useToast()
 const showArmConfirm = ref(false)
 const showHud = ref(true)
+const showVideo = ref(localStorage.getItem('show_video_panel') !== 'false')
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -61,10 +63,23 @@ async function handleLand() {
     toast.error(`Land failed: ${e.message}`)
   }
 }
+
+function toggleVideo() {
+  showVideo.value = !showVideo.value
+  localStorage.setItem('show_video_panel', showVideo.value.toString())
+}
 </script>
 
 <template>
   <div class="h-full flex flex-col relative">
+    <!-- Video feed -->
+    <div
+      v-if="showVideo"
+      class="shrink-0 h-[30vh] min-h-[150px] max-h-[320px] border-b border-drone-border bg-black"
+    >
+      <VideoPanel compact />
+    </div>
+
     <!-- Map (full area behind HUD overlay) -->
     <div class="flex-1 relative overflow-hidden">
       <DroneMap />
@@ -87,10 +102,18 @@ async function handleLand() {
 
       <!-- HUD toggle button -->
       <button
-        class="absolute top-2 right-14 z-[1000] bg-drone-surface/80 border border-drone-border rounded-lg p-1.5 text-drone-muted text-xs"
+        class="absolute top-2 right-20 z-[1000] bg-drone-surface/80 border border-drone-border rounded-lg p-1.5 text-drone-muted text-xs"
         @click="showHud = !showHud"
       >
         {{ showHud ? 'HUD' : 'HUD' }}
+      </button>
+
+      <!-- Video toggle button -->
+      <button
+        class="absolute top-2 right-2 z-[1000] bg-drone-surface/80 border border-drone-border rounded-lg px-2 py-1.5 text-drone-muted text-xs"
+        @click="toggleVideo"
+      >
+        {{ showVideo ? 'VIDEO' : 'VIDEO' }}
       </button>
 
       <!-- Status text overlay (bottom of map) -->

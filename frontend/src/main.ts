@@ -42,6 +42,11 @@ const router = createRouter({
       component: () => import('./views/JoystickView.vue'),
     },
     {
+      path: '/video',
+      name: 'video',
+      component: () => import('./views/VideoView.vue'),
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('./views/SettingsView.vue'),

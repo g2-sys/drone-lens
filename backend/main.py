@@ -20,6 +20,8 @@ from services.fence_service import FenceService
 from services.calibration_service import CalibrationService
 from services.log_service import LogService
 from services.joystick_service import JoystickService
+from services.video_service import VideoService
+from services.gimbal_service import GimbalService
 from api.ws_telemetry import router as ws_telemetry_router, telemetry_broadcast_loop, set_joystick_service
 from api.routes_command import router as command_router
 from api.routes_status import router as status_router
@@ -28,6 +30,8 @@ from api.routes_params import router as params_router, set_param_service
 from api.routes_fence import router as fence_router, set_fence_service
 from api.routes_calibration import router as calibration_router, set_calibration_service
 from api.routes_logs import router as logs_router, set_log_service
+from api.routes_video import router as video_router, ws_router as video_ws_router, set_video_service
+from api.routes_gimbal import router as gimbal_router, set_gimbal_service
 
 logging.basicConfig(
     level=logging.INFO,
@@ -85,6 +89,14 @@ async def lifespan(app: FastAPI):
     joystick_svc = JoystickService(mav_manager)
     set_joystick_service(joystick_svc)
 
+    # Initialize video service
+    video_svc = VideoService(config.video)
+    set_video_service(video_svc)
+
+    # Initialize gimbal service
+    gimbal_svc = GimbalService(config.gimbal)
+    set_gimbal_service(gimbal_svc)
+
     # Start background tasks
     tasks = []
     if mav_manager.is_connected:
@@ -135,6 +147,9 @@ def create_app() -> FastAPI:
     app.include_router(fence_router)
     app.include_router(calibration_router)
     app.include_router(logs_router)
+    app.include_router(video_router)
+    app.include_router(video_ws_router)
+    app.include_router(gimbal_router)
 
     # Serve built frontend (if it exists)
     frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"

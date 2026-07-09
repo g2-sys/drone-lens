@@ -4,21 +4,17 @@ After=network.target
 
 [Service]
 Type=simple
-User=dronelens
-Group=dronelens
-WorkingDirectory=/opt/dronelens/backend
-ExecStart=/opt/dronelens/backend/venv/bin/python main.py
+User=g2
+Group=g2
+WorkingDirectory=/home/g2/project/drone-lens/backend
+ExecStart=/home/g2/project/drone-lens/backend/venv/bin/python main.py
 Restart=always
 RestartSec=5
-Environment=DRONELENS_CONFIG=/etc/dronelens/config.yaml
 
 # Security hardening
 NoNewPrivileges=true
-ProtectSystem=strict
-ReadWritePaths=/opt/dronelens/logs
-ProtectHome=true
 
-# Allow serial port access
+# Allow serial port and camera access
 SupplementaryGroups=dialout video
 
 [Install]

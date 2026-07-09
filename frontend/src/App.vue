@@ -33,6 +33,7 @@ const moreTabs = [
   { name: 'fence', label: 'Fence' },
   { name: 'logs', label: 'Logs' },
   { name: 'joystick', label: 'Joystick' },
+  { name: 'video', label: 'Video' },
   { name: 'settings', label: 'Settings' },
 ]
 

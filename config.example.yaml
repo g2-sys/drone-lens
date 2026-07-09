@@ -79,3 +79,11 @@ joystick:
 logs:
   # Where to store downloaded DataFlash logs on the Jetson
   storage_path: "/opt/dronelens/logs"
+
+gimbal:
+  # UDP gimbal control (e.g. SIYI ZR30) - usually the same device as an RTSP camera
+  enabled: true
+  ip: "192.168.1.100"
+  port: 37260
+  # How often the virtual joystick re-sends the move command while held
+  rate_hz: 10

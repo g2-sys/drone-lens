@@ -88,6 +88,14 @@ class LogsConfig:
 
 
 @dataclass
+class GimbalConfig:
+    enabled: bool = True
+    ip: str = "192.168.2.40"
+    port: int = 37260
+    rate_hz: int = 10
+
+
+@dataclass
 class AppConfig:
     mavlink: MAVLinkConfig = field(default_factory=MAVLinkConfig)
     video: VideoConfig = field(default_factory=VideoConfig)
@@ -96,6 +104,7 @@ class AppConfig:
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
     joystick: JoystickConfig = field(default_factory=JoystickConfig)
     logs: LogsConfig = field(default_factory=LogsConfig)
+    gimbal: GimbalConfig = field(default_factory=GimbalConfig)
 
 
 def _dict_to_dataclass(cls, data: dict):
