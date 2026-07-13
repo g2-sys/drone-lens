@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DroneLens Tuning Agent</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>DroneLens Tuning Agent</h1>
+      <span id="status" class="status"></span>
+    </header>
+
+    <main>
+      <section class="controls">
+        <label>
+          Vehicle
+          <select id="vehicleType">
+            <option value="Copter" selected>Copter</option>
+            <option value="Plane">Plane</option>
+            <option value="Rover">Rover</option>
+          </select>
+        </label>
+        <label class="file">
+          Current params (.param, optional)
+          <input id="paramFile" type="file" accept=".param,.txt" />
+        </label>
+        <span id="paramInfo" class="param-info"></span>
+      </section>
+
+      <section id="chat" class="chat" aria-live="polite"></section>
+
+      <section id="proposal" class="proposal hidden">
+        <div class="proposal-head">
+          <h2>Proposed changes</h2>
+          <button id="exportBtn" type="button">Export .param</button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th><input id="checkAll" type="checkbox" checked /></th>
+              <th>Parameter</th>
+              <th>Current</th>
+              <th>Proposed</th>
+              <th>Reason</th>
+              <th>Risk</th>
+            </tr>
+          </thead>
+          <tbody id="proposalBody"></tbody>
+        </table>
+      </section>
+
+      <form id="composer" class="composer">
+        <textarea
+          id="goal"
+          rows="2"
+          placeholder="Describe your goal, e.g. I want a maximum lean angle of about 45 degrees"
+          required
+        ></textarea>
+        <button id="sendBtn" type="submit">Send</button>
+      </form>
+    </main>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>
