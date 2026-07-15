@@ -47,6 +47,7 @@ class VideoService:
         self._gst_loaded = False
         self._gst_error = ""
         self._active_sessions = 0
+        self._current_session: "_GstWebRTCSession | None" = None
         self.Gst: Any = None
         self.GstWebRTC: Any = None
         self.GstSdp: Any = None
@@ -110,9 +111,11 @@ class VideoService:
         """Build a launch string that ends in a named webrtcbin element."""
         source = self._source_pipeline(redact=redact)
         encoder = self._encoder_pipeline()
+        # No stun-server: peers share the Microhard 192.168.2.x network, so
+        # host ICE candidates connect directly. Avoids an internet dependency
+        # (and ICE-gathering stalls) over the isolated radio link.
         return (
             f"webrtcbin name=webrtc bundle-policy=max-bundle "
-            "stun-server=stun://stun.l.google.com:19302 "
             f"{source} ! queue leaky=downstream max-size-buffers=2 "
             f"! {encoder} "
             "! video/x-h264,profile=baseline,stream-format=byte-stream "
@@ -139,12 +142,28 @@ class VideoService:
             return
 
         self._load_gst()
+
+        # Enforce a SINGLE active WebRTC session. Two concurrent webrtcbin
+        # (libnice) ICE agents in one process crash libnice with an assertion
+        # in priv_conn_check_tick_stream_nominate -> SIGABRT (core-dump), taking
+        # the whole backend down. Navigating between pages (e.g. Fly -> Video)
+        # briefly overlaps two /ws/video sessions, which triggered exactly that.
+        # Tear down any existing session (destroying its ICE agent) and let it
+        # settle before starting the new one, so only one agent ever runs.
+        previous = self._current_session
+        if previous is not None:
+            previous.close()
+            await asyncio.sleep(0.3)
+
         session = _GstWebRTCSession(self, websocket, asyncio.get_running_loop())
+        self._current_session = session
         self._active_sessions += 1
         try:
             await session.run()
         finally:
             self._active_sessions = max(0, self._active_sessions - 1)
+            if self._current_session is session:
+                self._current_session = None
 
     def _source_pipeline(self, redact: bool = False) -> str:
         source_type = self.config.source_type.lower()

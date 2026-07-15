@@ -54,11 +54,11 @@ async function connect() {
       throw new Error(info.value.gst_error || 'GStreamer WebRTC is unavailable')
     }
 
+    // No STUN/TURN: the Jetson and ground station share the Microhard
+    // 192.168.2.x network, so host ICE candidates carry the stream directly.
+    // Keeps the video path self-contained (no internet dependency over RF).
     pc = new RTCPeerConnection({
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-      ],
+      iceServers: [],
     })
 
     pc.ontrack = (event) => {
