@@ -5,6 +5,14 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
 const telemetry = useTelemetry()
+const props = withDefaults(defineProps<{
+  // Whether to show the +/- zoom control. Hidden while the map is a small
+  // corner preview so it doesn't cover the squircle.
+  showZoom?: boolean
+}>(), {
+  showZoom: true,
+})
+
 const mapContainer = ref<HTMLElement | null>(null)
 
 let map: L.Map | null = null
@@ -14,6 +22,8 @@ let trailLine: L.Polyline | null = null
 let trailPoints: L.LatLng[] = []
 let userHasPanned = false
 let panTimeout: ReturnType<typeof setTimeout> | null = null
+let zoomControl: L.Control.Zoom | null = null
+let resizeObserver: ResizeObserver | null = null
 
 const MAX_TRAIL_POINTS = 500
 
@@ -74,8 +84,10 @@ function initMap() {
     maxZoom: 19,
   }).addTo(map)
 
-  // Add zoom control to bottom-right (better for mobile)
-  L.control.zoom({ position: 'bottomright' }).addTo(map)
+  // Zoom control (bottom-right, better for mobile). Only shown when the map
+  // is the full-screen primary view — see showZoom.
+  zoomControl = L.control.zoom({ position: 'bottomright' })
+  if (props.showZoom) zoomControl.addTo(map)
 
   // Track when user manually pans the map
   map.on('dragstart', () => {
@@ -166,12 +178,32 @@ watch(
   () => updateHomePosition(),
 )
 
+// Show/hide the zoom control as the map moves between primary and preview.
+watch(
+  () => props.showZoom,
+  (show) => {
+    if (!map || !zoomControl) return
+    if (show) zoomControl.addTo(map)
+    else zoomControl.remove()
+  },
+)
+
 onMounted(() => {
   initMap()
+
+  // Leaflet needs invalidateSize() whenever its container is resized, e.g.
+  // when the map is swapped between the full-screen view and the corner
+  // squircle preview.
+  if (mapContainer.value) {
+    resizeObserver = new ResizeObserver(() => map?.invalidateSize())
+    resizeObserver.observe(mapContainer.value)
+  }
 })
 
 onUnmounted(() => {
   if (panTimeout) clearTimeout(panTimeout)
+  resizeObserver?.disconnect()
+  resizeObserver = null
   map?.remove()
   map = null
 })
@@ -183,9 +215,9 @@ defineExpose({ recenterMap })
   <div class="relative w-full h-full">
     <div ref="mapContainer" class="w-full h-full" />
 
-    <!-- Recenter button -->
+    <!-- Recenter button (hidden while the map is a small preview) -->
     <button
-      v-if="userHasPanned"
+      v-if="userHasPanned && props.showZoom"
       class="absolute top-3 right-3 z-[1000] bg-drone-surface/90 border border-drone-border rounded-lg p-2 text-drone-accent shadow-lg"
       @click="recenterMap"
     >

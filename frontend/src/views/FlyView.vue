@@ -9,13 +9,26 @@ import CompassRing from '@/components/hud/CompassRing.vue'
 import TelemetryStrip from '@/components/hud/TelemetryStrip.vue'
 import ModeSelector from '@/components/controls/ModeSelector.vue'
 import VideoPanel from '@/components/video/VideoPanel.vue'
+import GimbalJoystick from '@/components/video/GimbalJoystick.vue'
 
 const telemetry = useTelemetry()
 const api = useApi()
 const toast = useToast()
 const showArmConfirm = ref(false)
 const showHud = ref(true)
-const showVideo = ref(localStorage.getItem('show_video_panel') !== 'false')
+
+// Which view fills the screen. The other shrinks into the lower-left squircle
+// preview. The video feed is always the default primary view on load.
+type View = 'video' | 'map'
+const primaryView = ref<View>('video')
+
+// Class list for a view layer: full-screen when primary, corner squircle
+// preview (tap to make primary) when secondary.
+function layerClass(view: View): string {
+  const base = 'absolute overflow-hidden'
+  if (primaryView.value === view) return `${base} inset-0`
+  return `${base} bottom-4 left-4 w-36 h-28 z-[1100] rounded-[1.75rem] border-2 border-white/30 shadow-2xl cursor-pointer active:scale-95 transition-transform`
+}
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -63,28 +76,42 @@ async function handleLand() {
     toast.error(`Land failed: ${e.message}`)
   }
 }
-
-function toggleVideo() {
-  showVideo.value = !showVideo.value
-  localStorage.setItem('show_video_panel', showVideo.value.toString())
-}
 </script>
 
 <template>
   <div class="h-full flex flex-col relative">
-    <!-- Video feed -->
-    <div
-      v-if="showVideo"
-      class="shrink-0 h-[30vh] min-h-[150px] max-h-[320px] border-b border-drone-border bg-black"
-    >
-      <VideoPanel compact />
-    </div>
+    <!-- Primary / secondary view area: camera feed + map share the screen.
+         One fills the screen, the other becomes a lower-left squircle. -->
+    <div class="flex-1 relative overflow-hidden bg-black">
+      <!-- Video layer -->
+      <div
+        :class="layerClass('video')"
+        @click="primaryView !== 'video' && (primaryView = 'video')"
+      >
+        <div class="w-full h-full" :class="{ 'pointer-events-none': primaryView !== 'video' }">
+          <VideoPanel />
+        </div>
+      </div>
 
-    <!-- Map (full area behind HUD overlay) -->
-    <div class="flex-1 relative overflow-hidden">
-      <DroneMap />
+      <!-- Map layer -->
+      <div
+        :class="layerClass('map')"
+        @click="primaryView !== 'map' && (primaryView = 'map')"
+      >
+        <div class="w-full h-full" :class="{ 'pointer-events-none': primaryView !== 'map' }">
+          <DroneMap :show-zoom="primaryView === 'map'" />
+        </div>
+      </div>
 
-      <!-- HUD overlay (top-left, floating over map) -->
+      <!-- Gimbal joystick (lower-right, only while the video feed is primary) -->
+      <div
+        v-if="primaryView === 'video'"
+        class="absolute bottom-4 right-4 z-[1000] bg-drone-bg/70 backdrop-blur-sm rounded-2xl border border-drone-border/50 shadow-xl"
+      >
+        <GimbalJoystick compact />
+      </div>
+
+      <!-- HUD overlay (top-left, floating over the primary view) -->
       <div
         v-if="showHud"
         class="absolute top-2 left-2 z-[1000] flex gap-2"
@@ -100,23 +127,16 @@ function toggleVideo() {
         />
       </div>
 
-      <!-- HUD toggle button -->
+      <!-- HUD toggle button (top-right corner) -->
       <button
-        class="absolute top-2 right-20 z-[1000] bg-drone-surface/80 border border-drone-border rounded-lg p-1.5 text-drone-muted text-xs"
+        class="absolute top-2 right-2 z-[1000] bg-drone-surface/80 border border-drone-border rounded-lg px-2 py-1.5 text-xs"
+        :class="showHud ? 'text-drone-accent' : 'text-drone-muted'"
         @click="showHud = !showHud"
       >
-        {{ showHud ? 'HUD' : 'HUD' }}
+        HUD
       </button>
 
-      <!-- Video toggle button -->
-      <button
-        class="absolute top-2 right-2 z-[1000] bg-drone-surface/80 border border-drone-border rounded-lg px-2 py-1.5 text-drone-muted text-xs"
-        @click="toggleVideo"
-      >
-        {{ showVideo ? 'VIDEO' : 'VIDEO' }}
-      </button>
-
-      <!-- Status text overlay (bottom of map) -->
+      <!-- Status text overlay (bottom of view) -->
       <div
         v-if="telemetry.lastStatusText"
         class="absolute bottom-1 left-1 right-1 z-[1000] text-center"

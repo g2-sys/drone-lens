@@ -2,6 +2,14 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import nipplejs from 'nipplejs'
 
+const props = withDefaults(defineProps<{
+  // Compact layout for the lower-right corner of the Fly view: a smaller
+  // stick with just the zoom +/- buttons.
+  compact?: boolean
+}>(), {
+  compact: false,
+})
+
 const stickZone = ref<HTMLElement | null>(null)
 const connected = ref(false)
 const axes = ref({ yaw: 0, pitch: 0 })
@@ -38,7 +46,7 @@ function initJoystick() {
     mode: 'static',
     position: { left: '50%', top: '50%' },
     color: '#22d3ee',
-    size: 120,
+    size: props.compact ? 90 : 120,
     restOpacity: 0.7,
   })
   joystick.on('move', (_evt: any, data: any) => {
@@ -90,7 +98,42 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex items-center gap-4 px-4 py-3 select-none">
+  <!-- Compact corner variant: stick + zoom buttons only -->
+  <div v-if="props.compact" class="flex flex-col items-center gap-2 p-2 select-none">
+    <div class="flex items-center gap-1.5 self-stretch justify-between px-0.5">
+      <span class="text-[10px] text-drone-muted font-bold">GIMBAL</span>
+      <span
+        class="w-2 h-2 rounded-full"
+        :class="connected ? 'bg-drone-success' : 'bg-drone-danger'"
+      />
+    </div>
+    <div
+      ref="stickZone"
+      class="relative w-[90px] h-[90px] bg-drone-surface/50 rounded-full border border-drone-border/50"
+    >
+      <div class="absolute inset-0 flex items-center justify-center pointer-events-none"><div class="w-full h-px bg-drone-border/30" /></div>
+      <div class="absolute inset-0 flex items-center justify-center pointer-events-none"><div class="h-full w-px bg-drone-border/30" /></div>
+    </div>
+    <div class="flex gap-2 self-stretch">
+      <button
+        class="flex-1 py-1.5 rounded-lg text-base font-bold bg-drone-surface border border-drone-border text-drone-text leading-none"
+        @mousedown="startZoom(1)" @mouseup="stopZoom" @mouseleave="stopZoom"
+        @touchstart.prevent="startZoom(1)" @touchend.prevent="stopZoom"
+      >
+        +
+      </button>
+      <button
+        class="flex-1 py-1.5 rounded-lg text-base font-bold bg-drone-surface border border-drone-border text-drone-text leading-none"
+        @mousedown="startZoom(-1)" @mouseup="stopZoom" @mouseleave="stopZoom"
+        @touchstart.prevent="startZoom(-1)" @touchend.prevent="stopZoom"
+      >
+        −
+      </button>
+    </div>
+  </div>
+
+  <!-- Full variant -->
+  <div v-else class="flex items-center gap-4 px-4 py-3 select-none">
     <!-- Gimbal stick -->
     <div class="flex flex-col items-center">
       <span class="text-[10px] text-drone-muted mb-1 font-bold">GIMBAL</span>
