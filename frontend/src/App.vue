@@ -4,6 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { updateTelemetry, useTelemetry } from '@/composables/useTelemetry'
 import ToastContainer from '@/components/controls/ToastContainer.vue'
+import VideoPlayer from '@/components/video/VideoPlayer.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -87,6 +88,11 @@ function closeMore() {
     <main class="flex-1 overflow-hidden">
       <router-view />
     </main>
+
+    <!-- Persistent, app-level video surface. Mounted once and never destroyed;
+         teleports into the active view's <VideoSlot>. This is what keeps the
+         camera stream alive across navigation. -->
+    <VideoPlayer />
 
     <!-- Disconnected overlay -->
     <div

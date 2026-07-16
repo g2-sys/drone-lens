@@ -8,7 +8,7 @@ import AttitudeIndicator from '@/components/hud/AttitudeIndicator.vue'
 import CompassRing from '@/components/hud/CompassRing.vue'
 import TelemetryStrip from '@/components/hud/TelemetryStrip.vue'
 import ModeSelector from '@/components/controls/ModeSelector.vue'
-import VideoPanel from '@/components/video/VideoPanel.vue'
+import VideoSlot from '@/components/video/VideoSlot.vue'
 
 const telemetry = useTelemetry()
 const api = useApi()
@@ -77,7 +77,7 @@ function toggleVideo() {
       v-if="showVideo"
       class="shrink-0 h-[30vh] min-h-[150px] max-h-[320px] border-b border-drone-border bg-black"
     >
-      <VideoPanel compact />
+      <VideoSlot />
     </div>
 
     <!-- Map (full area behind HUD overlay) -->

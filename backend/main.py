@@ -20,7 +20,7 @@ from services.fence_service import FenceService
 from services.calibration_service import CalibrationService
 from services.log_service import LogService
 from services.joystick_service import JoystickService
-from services.video_service import VideoService
+from services.mp4_stream_service import Mp4StreamService
 from services.gimbal_service import GimbalService
 from api.ws_telemetry import router as ws_telemetry_router, telemetry_broadcast_loop, set_joystick_service
 from api.routes_command import router as command_router
@@ -89,9 +89,11 @@ async def lifespan(app: FastAPI):
     joystick_svc = JoystickService(mav_manager)
     set_joystick_service(joystick_svc)
 
-    # Initialize video service
-    video_svc = VideoService(config.video)
+    # Initialize video service: one shared always-on fMP4 pipeline (MSE).
+    video_svc = Mp4StreamService(config.video)
+    video_svc.set_loop(asyncio.get_running_loop())
     set_video_service(video_svc)
+    video_svc.start()
 
     # Initialize gimbal service
     gimbal_svc = GimbalService(config.gimbal)
@@ -109,6 +111,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown
+    video_svc.stop()
     await joystick_svc.stop()
     for task in tasks:
         task.cancel()

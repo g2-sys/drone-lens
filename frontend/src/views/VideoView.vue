@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import VideoPanel from '@/components/video/VideoPanel.vue'
+import VideoSlot from '@/components/video/VideoSlot.vue'
 import GimbalJoystick from '@/components/video/GimbalJoystick.vue'
 </script>
 
@@ -9,7 +9,7 @@ import GimbalJoystick from '@/components/video/GimbalJoystick.vue'
       <h1 class="text-lg font-bold text-drone-text">Video</h1>
     </div>
     <div class="flex-1 min-h-0">
-      <VideoPanel />
+      <VideoSlot />
     </div>
     <div class="shrink-0 border-t border-drone-border bg-drone-surface">
       <GimbalJoystick />
