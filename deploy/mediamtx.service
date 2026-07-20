@@ -1,0 +1,19 @@
+[Unit]
+Description=MediaMTX RTSP relay for the SIYI camera (fan-out to recorder + detector)
+After=network-online.target
+Wants=network-online.target
+# drone-lens reads from this relay; start the relay first.
+Before=dronelens.service
+
+[Service]
+Type=simple
+User=parasite
+Group=parasite
+ExecStart=/opt/dronelens/bin/mediamtx /etc/dronelens/mediamtx.yml
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

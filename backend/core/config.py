@@ -37,7 +37,7 @@ class MAVLinkConfig:
 class VideoConfig:
     enabled: bool = True
     source_type: str = "rtsp"  # "rtsp", "csi", "usb", "webrtc"
-    rtsp_uri: str = "rtsp://127.0.0.1:8554/cam"
+    rtsp_uri: str = "rtsp://192.168.2.194:8555/cam"
     csi_sensor_id: int = 0
     csi_width: int = 1280
     csi_height: int = 720
@@ -93,6 +93,43 @@ class GimbalConfig:
     ip: str = "192.168.2.40"
     port: int = 37260
     rate_hz: int = 10
+    # SIYI ZR30 optics — horizontal/vertical field of view at 1x zoom (degrees).
+    # FOV at zoom Z is derived as 2*atan(tan(fov_wide/2)/Z).
+    fov_h_wide: float = 56.8
+    fov_v_wide: float = 33.9
+    zoom_min: float = 1.0
+    zoom_max: float = 30.0
+
+
+@dataclass
+class AutoTrackConfig:
+    """Gimbal auto-track loop: follow click-and-track's target with the SIYI gimbal."""
+    enabled: bool = True
+    feed_url: str = "ws://127.0.0.1:8001/ws/track_feed"
+    loop_hz: float = 20.0
+    loss_timeout_ms: int = 400
+    score_min: float = 0.15
+    deadband_deg: float = 0.5
+    max_rate_dps: float = 60.0
+    pan_kp: float = 2.5
+    pan_ki: float = 0.0
+    pan_kd: float = 0.10
+    tilt_kp: float = 2.5
+    tilt_ki: float = 0.0
+    tilt_kd: float = 0.10
+    zoom: float = 1.0
+    invert_pan: bool = False
+    invert_pitch: bool = False
+    rate_scale_dps: float = 60.0
+
+
+@dataclass
+class RecorderConfig:
+    """Companion-side fused flight-data recorder (nav + SIYI camera + video)."""
+    enabled: bool = True
+    output_dir: str = "/opt/dronelens/recordings"
+    imu_rate_hz: int = 50   # RAW_IMU request rate; also the fused-CSV row rate
+    record_video: bool = True  # record the SIYI RTSP stream with per-frame GPS time
 
 
 @dataclass
@@ -105,6 +142,8 @@ class AppConfig:
     joystick: JoystickConfig = field(default_factory=JoystickConfig)
     logs: LogsConfig = field(default_factory=LogsConfig)
     gimbal: GimbalConfig = field(default_factory=GimbalConfig)
+    recorder: RecorderConfig = field(default_factory=RecorderConfig)
+    tracking: AutoTrackConfig = field(default_factory=AutoTrackConfig)
 
 
 def _dict_to_dataclass(cls, data: dict):

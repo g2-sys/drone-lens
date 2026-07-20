@@ -22,7 +22,12 @@ video:
   source_type: "rtsp"
 
   # --- RTSP source settings ---
-  rtsp_uri: "rtsp://192.168.1.100:8554/cam"
+  # The SIYI camera accepts only ONE RTSP client, so we don't read it directly.
+  # deploy/mediamtx.yml runs a relay that pulls the camera once and fans it out;
+  # both this app and the click-and-track detector read from the relay instead.
+  # (Detector, from its container, uses rtsp://172.17.0.1:8555/cam.)
+  # Codec auto-detected (the SIYI serves H.265 despite the "main.264" mount name).
+  rtsp_uri: "rtsp://192.168.2.194:8555/cam"
 
   # --- CSI source settings (Jetson) ---
   csi_sensor_id: 0
@@ -85,5 +90,23 @@ gimbal:
   enabled: true
   ip: "192.168.1.100"
   port: 37260
-  # How often the virtual joystick re-sends the move command while held
+  # How often the virtual joystick re-sends the move command while held,
+  # and how often gimbal attitude/zoom are polled for the recorder.
   rate_hz: 10
+  # SIYI ZR30 optics — field of view at 1x zoom (degrees). FOV recorded per
+  # sample is derived from the reported zoom multiple: 2*atan(tan(fov/2)/zoom).
+  fov_h_wide: 56.8
+  fov_v_wide: 33.9
+  zoom_min: 1.0
+  zoom_max: 30.0
+
+recorder:
+  # Companion-side fused flight-data recorder. Writes one CSV per flight
+  # combining FC nav data (GPS time, GPS, IMU@imu_rate_hz, magnetometer,
+  # barometer) with SIYI camera angles + FOV. Optionally records the SIYI
+  # RTSP video with a per-frame GPS-time sidecar (<stem>.frames.csv).
+  # Starts automatically on ARM, closes on DISARM; also toggleable from the UI.
+  enabled: true
+  output_dir: "/opt/dronelens/recordings"
+  imu_rate_hz: 50          # RAW_IMU request rate; also the fused-CSV row rate
+  record_video: true       # record the SIYI RTSP stream (uses video.rtsp_uri)

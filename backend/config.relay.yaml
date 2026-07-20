@@ -1,0 +1,93 @@
+# DroneLens Configuration
+# Active config for this Jetson companion computer.
+
+mavlink:
+  # Connect THROUGH mavlink-router (which owns the Pixhawk UART /dev/ttyTHS1).
+  # mavlink-router exposes a TCP server on 5760; we join it as a client.
+  connection: "tcp:127.0.0.1:5760"
+  baud: 57600            # matches FC SERIALx_BAUD (unused for tcp)
+  source_system: 255
+  source_component: 190
+
+video:
+  # Camera: SIYI-style RTSP source at 192.168.2.40 (H.264 1280x720), reached via
+  # Ethernet enP8p1s0 (shares the switch with the Microhard link). Confirmed 2026-07-15.
+  enabled: true
+  source_type: "rtsp"
+  rtsp_uri: "rtsp://192.168.2.194:8555/cam"
+  csi_sensor_id: 0
+  csi_width: 1280
+  csi_height: 720
+  csi_framerate: 30
+  usb_device: "/dev/video0"
+  webrtc_url: "http://127.0.0.1:8889"
+  encoder: "nvv4l2h264enc"   # Jetson HW NVENC
+  # 2 Mbps. The CAMERA source is 720p H.264 at only ~1.3 Mbps, and we decode +
+  # re-encode it, so ~2M fully preserves source quality with a little headroom;
+  # anything higher just re-compresses 1.3 Mbps of content into more link budget
+  # for zero visible gain. 2M also leaves large RF margin => stable at ~100m.
+  # To actually raise quality, increase the camera's own resolution/bitrate.
+  bitrate: 2000000
+
+server:
+  host: "0.0.0.0"
+  port: 8080
+
+map:
+  offline_tiles: "/opt/dronelens/tiles/satellite.mbtiles"
+  default_lat: 32.0
+  default_lng: 34.8
+  default_zoom: 15
+
+telemetry:
+  push_rate_hz: 10
+
+joystick:
+  enabled: true
+  rate_hz: 20
+  channel_map:
+    left_x: 4    # Yaw
+    left_y: 3    # Throttle
+    right_x: 1   # Roll
+    right_y: 2   # Pitch
+
+logs:
+  storage_path: "/opt/dronelens/logs"
+
+gimbal:
+  enabled: true
+  ip: "192.168.2.40"     # SIYI gimbal = same device as the RTSP camera
+  port: 37260            # SIYI gimbal SDK UDP control port
+  rate_hz: 10
+
+tracking:
+  # Active-track: follow the object selected in the click-and-track UI with the gimbal.
+  # enabled=true starts the feed + control loop; it does NOT move the gimbal until an
+  # operator engages it (POST /api/tracking/enable). A manual joystick command
+  # (/ws/gimbal) disengages it. See backend/services/tracking/.
+  enabled: true
+  feed_url: "ws://127.0.0.1:8001/ws/track_feed"   # click-and-track yolov26 stack (host :8001)
+  loop_hz: 20.0
+  loss_timeout_ms: 400
+  score_min: 0.15
+  deadband_deg: 0.5
+  max_rate_dps: 60.0
+  # PID gains — conservative placeholders; tune on hardware (Phase 6).
+  pan_kp: 2.5
+  pan_ki: 0.0
+  pan_kd: 0.10
+  tilt_kp: 2.5
+  tilt_ki: 0.0
+  tilt_kd: 0.10
+  # Fixed zoom assumption until live zoom feedback lands (Phase 4).
+  zoom: 1.0
+  # SIYI adapter tuning — verify signs on HW; rate_scale from calibrate_rate_scale().
+  invert_pan: false
+  invert_pitch: false
+  rate_scale_dps: 60.0
+
+recorder:
+  enabled: true
+  output_dir: "/opt/dronelens/recordings"
+  imu_rate_hz: 50
+  record_video: true

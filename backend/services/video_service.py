@@ -175,7 +175,7 @@ class VideoService:
         if self.config.encoder == "nvv4l2h264enc":
             return (
                 "nvvidconv ! video/x-raw(memory:NVMM),format=NV12 "
-                f"! nvv4l2h264enc bitrate={self.config.bitrate} preset-level=1 "
+                f"! nvv4l2h264enc bitrate={self.config.bitrate} "
                 "maxperf-enable=1 profile=0 insert-sps-pps=1 insert-vui=1 idrinterval=30"
             )
         return (

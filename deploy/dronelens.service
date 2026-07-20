@@ -4,10 +4,10 @@ After=network.target
 
 [Service]
 Type=simple
-User=g2
-Group=g2
-WorkingDirectory=/home/g2/project/drone-lens/backend
-ExecStart=/home/g2/project/drone-lens/backend/venv/bin/python main.py
+User=parasite
+Group=parasite
+WorkingDirectory=/home/parasite/drone-lens/backend
+ExecStart=/home/parasite/drone-lens/backend/venv/bin/python main.py
 Restart=always
 RestartSec=5
 

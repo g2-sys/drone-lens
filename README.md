@@ -135,7 +135,7 @@ mavlink:
 video:
   enabled: true
   source_type: "webrtc"          # "rtsp", "csi", "usb", "webrtc"
-  source_uri: "rtsp://127.0.0.1:8554/cam"
+  source_uri: "rtsp://192.168.2.194:8555/cam"
 
 server:
   host: "0.0.0.0"

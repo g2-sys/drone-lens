@@ -37,5 +37,14 @@ logs/
 # Downloaded drone logs
 /opt/dronelens/logs/
 
+# Flight-data recordings (CSV / video / frame sidecars)
+/opt/dronelens/recordings/
+recordings/
+*.BIN
+
+# Auto-generated TLS cert/key (do not commit private key)
+auto.crt
+auto.key
+
 # Offline map tiles (too large for git)
 *.mbtiles

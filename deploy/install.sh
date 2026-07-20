@@ -5,6 +5,7 @@ set -e
 INSTALL_DIR="/opt/dronelens"
 CONFIG_DIR="/etc/dronelens"
 LOG_DIR="/opt/dronelens/logs"
+RECORDINGS_DIR="/opt/dronelens/recordings"
 SERVICE_USER="dronelens"
 
 echo "=== DroneLens Installer ==="
@@ -40,7 +41,7 @@ fi
 
 # 3. Create directories
 echo "[3/7] Creating directories..."
-mkdir -p "$INSTALL_DIR" "$CONFIG_DIR" "$LOG_DIR"
+mkdir -p "$INSTALL_DIR" "$INSTALL_DIR/bin" "$CONFIG_DIR" "$LOG_DIR" "$RECORDINGS_DIR"
 
 # 4. Copy application
 echo "[4/7] Copying application files..."
@@ -52,8 +53,7 @@ cp -r "$SCRIPT_DIR/frontend" "$INSTALL_DIR/"
 echo "[5/7] Setting up Python environment..."
 cd "$INSTALL_DIR/backend"
 python3 -m venv venv
-"$INSTALL_DIR/backend/venv/bin/pip" install --quiet -r requirements.txt
-
+"$INSTALL_DIR/backend/venv/bin/pip" install --quiet -r requirements.tx
 # 6. Build frontend
 echo "[6/7] Building frontend..."
 cd "$INSTALL_DIR/frontend"
@@ -71,12 +71,35 @@ fi
 
 cp "$SCRIPT_DIR/deploy/dronelens.service" /etc/systemd/system/
 
+# 7b. MediaMTX RTSP relay (fan-out the single-client SIYI camera to every consumer)
+echo "[7b] Installing MediaMTX RTSP relay..."
+MEDIAMTX_BIN="$INSTALL_DIR/bin/mediamtx"
+if [ ! -x "$MEDIAMTX_BIN" ]; then
+  case "$(uname -m)" in
+    aarch64|arm64) MMTX_ARCH="arm64" ;;
+    x86_64|amd64)  MMTX_ARCH="amd64" ;;
+    *) echo "  WARN: unknown arch $(uname -m); skipping MediaMTX download"; MMTX_ARCH="" ;;
+  esac
+  if [ -n "$MMTX_ARCH" ]; then
+    MMTX_TAG="$(curl -fsSL https://api.github.com/repos/bluenviron/mediamtx/releases/latest \
+      | grep -oE '"tag_name": *"[^"]+"' | head -1 | cut -d'"' -f4)"
+    curl -fsSL -o /tmp/mediamtx.tar.gz \
+      "https://github.com/bluenviron/mediamtx/releases/download/${MMTX_TAG}/mediamtx_${MMTX_TAG}_linux_${MMTX_ARCH}.tar.gz"
+    tar xzf /tmp/mediamtx.tar.gz -C "$INSTALL_DIR/bin" mediamtx && rm -f /tmp/mediamtx.tar.gz
+    echo "  Installed mediamtx ${MMTX_TAG} -> $MEDIAMTX_BIN"
+  fi
+fi
+cp "$SCRIPT_DIR/deploy/mediamtx.yml" "$CONFIG_DIR/mediamtx.yml"
+cp "$SCRIPT_DIR/deploy/mediamtx.service" /etc/systemd/system/
+
 # Fix permissions
-chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR" "$LOG_DIR"
+chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR" "$LOG_DIR" "$RECORDINGS_DIR"
 chown -R "$SERVICE_USER:$SERVICE_USER" "$CONFIG_DIR"
 
-# Enable and start service
+# Enable and start services (relay first — dronelens reads from it)
 systemctl daemon-reload
+systemctl enable mediamtx
+systemctl start mediamtx
 systemctl enable dronelens
 systemctl start dronelens
 

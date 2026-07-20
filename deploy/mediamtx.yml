@@ -1,0 +1,36 @@
+# MediaMTX RTSP fan-out relay for the SIYI camera.
+#
+# The SIYI camera accepts only ONE RTSP client at a time. This relay is that one
+# client: it pulls the camera stream ONCE and re-serves it locally so every
+# consumer can subscribe concurrently —
+#   * drone-lens flight-data recorder  (rtsp://127.0.0.1:8555/cam)
+#   * drone-lens WebRTC video           (rtsp://127.0.0.1:8555/cam)
+#   * click-and-track detector          (rtsp://172.17.0.1:8555/cam  from its container)
+#
+# On-demand: the upstream camera connection is opened only while >=1 reader is
+# connected and dropped ~10s after the last one leaves.
+#
+# NOTE: the camera's mount is named "main.264" but actually carries H.265/HEVC.
+logLevel: info
+
+# Only RTSP is needed. Everything else is disabled so nothing collides with
+# drone-lens (8080) or click-and-track (8001 / 8081 / 8889-webrtc).
+rtsp: true
+rtspAddress: :8555
+rtspTransports: [tcp]
+rtpAddress: :8555
+rtcpAddress: :8556
+rtmp: false
+hls: false
+webrtc: false
+srt: false
+api: false
+metrics: false
+pprof: false
+
+paths:
+  cam:
+    source: rtsp://192.168.2.40:8554/main.264
+    rtspTransport: tcp
+    sourceOnDemand: true
+    sourceOnDemandCloseAfter: 10s

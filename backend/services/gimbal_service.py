@@ -1,13 +1,22 @@
-"""UDP control for a SIYI ZR30-protocol gimbal."""
+"""UDP control (and attitude/zoom read-back) for a SIYI ZR30-protocol gimbal."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import math
 import socket
+import time
 
 from core.config import GimbalConfig
 
 logger = logging.getLogger("dronelens.gimbal")
+
+# SIYI command IDs (verify against the SIYI ZR30 SDK doc if values ever change).
+CMD_ROTATE = 0x07          # gimbal rotation (used by move())
+CMD_MANUAL_ZOOM = 0x05     # manual zoom / auto focus (used by zoom())
+CMD_ACQUIRE_ATTITUDE = 0x0D  # request/reply: yaw,pitch,roll (+ velocities), 0.1 deg
+CMD_ACQUIRE_ZOOM = 0x18    # request/reply: present zoom multiple (int + decimal)
 
 _CRC16_TABLE = [
     0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50a5, 0x60c6, 0x70e7,
@@ -60,7 +69,17 @@ class GimbalService:
     def __init__(self, config: GimbalConfig):
         self.config = config
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._sock.settimeout(0.05)
         self._endpoint = (config.ip, config.port)
+
+        # Cached camera state (updated by the poll loop from SIYI replies).
+        self._yaw = 0.0
+        self._pitch = 0.0
+        self._roll = 0.0
+        self._zoom = 1.0
+        self._att_ts = 0.0   # host time of last attitude reply
+        self._zoom_ts = 0.0  # host time of last zoom reply
+        self._running = False
 
     def _send(self, command: list[int]) -> bool:
         try:
@@ -69,6 +88,17 @@ class GimbalService:
         except OSError as exc:
             logger.error("Failed to send gimbal command: %s", exc)
             return False
+
+    @staticmethod
+    def _frame(cmd: int, data: list[int] | None = None) -> list[int]:
+        """Build a SIYI frame: 55 66 | ctrl | len(LE) | seq(LE) | cmd | data | crc(LE)."""
+        data = data or []
+        frame = [0x55, 0x66, 0x01, len(data) & 0xFF, (len(data) >> 8) & 0xFF, 0x00, 0x00, cmd]
+        frame.extend(data)
+        crc = _calculate_crc16(frame)
+        frame.append(crc & 0xFF)
+        frame.append((crc >> 8) & 0xFF)
+        return frame
 
     def move(self, yaw: int, pitch: int) -> bool:
         """Move the gimbal. yaw/pitch range roughly -100 to 100."""
@@ -96,3 +126,84 @@ class GimbalService:
     def take_photo(self) -> bool:
         data = [0x55, 0x66, 0x01, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x34, 0xce]
         return self._send(data)
+
+    # ---- attitude / zoom read-back -----------------------------------------
+
+    def _request_attitude(self) -> None:
+        self._send(self._frame(CMD_ACQUIRE_ATTITUDE))
+
+    def _request_zoom(self) -> None:
+        self._send(self._frame(CMD_ACQUIRE_ZOOM))
+
+    def _recv_once(self) -> bytes | None:
+        try:
+            return self._sock.recv(1024)
+        except (socket.timeout, OSError):
+            return None
+
+    def _parse_reply(self, buf: bytes) -> None:
+        """Parse a SIYI reply frame and update cached state."""
+        if len(buf) < 10 or buf[0] != 0x55 or buf[1] != 0x66:
+            return
+        dlen = buf[3] | (buf[4] << 8)
+        cmd = buf[7]
+        data = buf[8:8 + dlen]
+        if cmd == CMD_ACQUIRE_ATTITUDE and len(data) >= 6:
+            # yaw, pitch, roll in 0.1-degree units (int16, little-endian).
+            self._yaw = int.from_bytes(data[0:2], "little", signed=True) / 10.0
+            self._pitch = int.from_bytes(data[2:4], "little", signed=True) / 10.0
+            self._roll = int.from_bytes(data[4:6], "little", signed=True) / 10.0
+            self._att_ts = time.time()
+        elif cmd == CMD_ACQUIRE_ZOOM and len(data) >= 2:
+            # zoom multiple = integer part + decimal part / 10.
+            self._zoom = data[0] + data[1] / 10.0
+            self._zoom_ts = time.time()
+
+    def _fov_for_zoom(self, zoom: float) -> tuple[float, float]:
+        """Derive horizontal/vertical FOV (deg) from the zoom multiple."""
+        z = max(self.config.zoom_min, min(self.config.zoom_max, zoom or 1.0))
+        fov_h = math.degrees(2 * math.atan(math.tan(math.radians(self.config.fov_h_wide) / 2) / z))
+        fov_v = math.degrees(2 * math.atan(math.tan(math.radians(self.config.fov_v_wide) / 2) / z))
+        return fov_h, fov_v
+
+    def get_camera_state(self) -> dict:
+        """Latest gimbal angles, zoom and derived FOV. Ages are seconds (None if never seen)."""
+        fov_h, fov_v = self._fov_for_zoom(self._zoom)
+        now = time.time()
+        return {
+            "yaw": round(self._yaw, 2),
+            "pitch": round(self._pitch, 2),
+            "roll": round(self._roll, 2),
+            "zoom": round(self._zoom, 2),
+            "fov_h": round(fov_h, 2),
+            "fov_v": round(fov_v, 2),
+            "att_age": round(now - self._att_ts, 2) if self._att_ts else None,
+            "zoom_age": round(now - self._zoom_ts, 2) if self._zoom_ts else None,
+        }
+
+    async def start_poll_loop(self) -> None:
+        """Poll gimbal attitude + zoom at config.rate_hz and cache the replies."""
+        if not self.config.enabled:
+            logger.info("Gimbal disabled — attitude/zoom polling not started")
+            return
+        self._running = True
+        loop = asyncio.get_event_loop()
+        interval = 1.0 / max(1, self.config.rate_hz)
+        logger.info("Gimbal attitude/zoom polling started (%d Hz)", self.config.rate_hz)
+        while self._running:
+            try:
+                self._request_attitude()
+                self._request_zoom()
+                # Drain replies for up to one interval without blocking the loop.
+                deadline = time.time() + interval
+                while time.time() < deadline:
+                    data = await loop.run_in_executor(None, self._recv_once)
+                    if data is None:
+                        break
+                    self._parse_reply(data)
+            except Exception:
+                logger.exception("Error polling gimbal")
+            await asyncio.sleep(interval)
+
+    async def stop(self) -> None:
+        self._running = False

@@ -179,7 +179,7 @@ video:
   source_type: "rtsp"            # "rtsp", "csi", "usb", "webrtc"
 
   # For RTSP cameras:
-  rtsp_uri: "rtsp://127.0.0.1:8554/cam"
+  rtsp_uri: "rtsp://192.168.2.194:8555/cam"
 
   # For CSI cameras (Jetson):
   csi_sensor_id: 0
