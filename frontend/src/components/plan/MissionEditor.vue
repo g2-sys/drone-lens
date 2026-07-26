@@ -117,9 +117,17 @@ function createWpIcon(seq: number, command: string, active = false): L.DivIcon {
 }
 
 function addWaypoint(lat: number, lng: number) {
-  const seq = waypoints.value.length
-  const cmd = seq === 0 ? 'TAKEOFF' : 'WAYPOINT'
-  waypoints.value.push({ lat, lng, alt: defaultAlt.value, command: cmd })
+  const n = waypoints.value.length
+  if (n === 0) {
+    // First point defaults to TAKEOFF.
+    waypoints.value.push({ lat, lng, alt: defaultAlt.value, command: 'TAKEOFF' })
+  } else {
+    // With 2+ points, the last point defaults to RTL (still user-changeable).
+    // Demote the previous auto-RTL to a waypoint so only the new last is RTL.
+    const last = waypoints.value[n - 1]
+    if (last.command === 'RTL') last.command = 'WAYPOINT'
+    waypoints.value.push({ lat, lng, alt: defaultAlt.value, command: 'RTL' })
+  }
   showWaypointList.value = true
   renderWaypoints()
 }
