@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useTelemetry } from '@/composables/useTelemetry'
+import { usePlan } from '@/composables/usePlan'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import MissionEditor from '@/components/plan/MissionEditor.vue'
+import FenceEditor from '@/components/plan/FenceEditor.vue'
 
 const telemetry = useTelemetry()
+const plan = usePlan()
 
 const mapContainer = ref<HTMLElement | null>(null)
 const mapReady = ref(false)
@@ -57,6 +60,25 @@ function updateDroneOnMap() {
   }
 }
 
+function fitToPlan() {
+  if (!map) return
+  const pts: [number, number][] = []
+  for (const wp of plan.waypoints.value) {
+    if (wp.lat || wp.lng) pts.push([wp.lat, wp.lng])
+  }
+  for (const z of plan.fenceZones.value) {
+    if (z.kind === 'polygon') z.vertices.forEach(v => pts.push([v.lat, v.lng]))
+    else pts.push([z.center.lat, z.center.lng])
+  }
+  for (const r of plan.rallyPoints.value) pts.push([r.lat, r.lng])
+  if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: [40, 40] })
+}
+
+async function downloadPlan() {
+  await plan.downloadAll()
+  fitToPlan()
+}
+
 watch(() => [telemetry.lat, telemetry.lng], () => updateDroneOnMap())
 
 onMounted(() => { nextTick(() => initMap()) })
@@ -84,15 +106,32 @@ onUnmounted(() => {
       >{{ m.label }}</button>
     </div>
 
-    <!-- Active mode editor -->
-    <MissionEditor v-if="mode === 'mission' && mapReady" :map="map!" />
+    <!-- All mode editors stay mounted so their layers are co-visible; only the active one edits. -->
+    <template v-if="mapReady">
+      <MissionEditor :map="map!" :active="mode === 'mission'" />
+      <FenceEditor :map="map!" :active="mode === 'fence'" />
 
-    <!-- Fence / Rally placeholders (built in later phases) -->
-    <div
-      v-else-if="mode === 'fence' || mode === 'rally'"
-      class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[1000] bg-drone-surface/90 border border-drone-border rounded-lg px-4 py-3 text-sm text-drone-muted text-center"
-    >
-      {{ mode === 'fence' ? 'Fence' : 'Rally' }} editor — coming in the next phase
+      <!-- Rally placeholder (built in the next phase) -->
+      <div
+        v-if="mode === 'rally'"
+        class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[1000] bg-drone-surface/90 border border-drone-border rounded-lg px-4 py-3 text-sm text-drone-muted text-center"
+      >
+        Rally editor — coming in the next phase
+      </div>
+    </template>
+
+    <!-- Unified action bar: uploads/downloads mission + fence + rally together -->
+    <div class="shrink-0 flex items-center gap-2 px-3 py-2 bg-drone-surface border-t border-drone-border">
+      <button
+        class="flex-1 py-2 rounded-lg text-xs font-bold bg-drone-accent/20 text-drone-accent border border-drone-accent/50"
+        :disabled="plan.isUploading.value"
+        @click="plan.uploadAll()"
+      >{{ plan.isUploading.value ? 'Uploading...' : 'Upload Plan' }}</button>
+      <button
+        class="flex-1 py-2 rounded-lg text-xs font-bold bg-drone-surface border border-drone-border text-drone-text"
+        :disabled="plan.isDownloading.value"
+        @click="downloadPlan()"
+      >{{ plan.isDownloading.value ? 'Loading...' : 'Download Plan' }}</button>
     </div>
   </div>
 </template>

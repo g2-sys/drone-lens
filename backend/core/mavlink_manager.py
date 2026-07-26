@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from pymavlink import mavutil
 
 from core.config import MAVLinkConfig
 
 logger = logging.getLogger("dronelens.mavlink")
+
+DEFAULT_PROTOCOL_TIMEOUT = 10.0
 
 
 class Subscription:
@@ -23,7 +25,7 @@ class Subscription:
     Handlers run in the event-loop thread, so `put_nowait` is safe.
     """
 
-    def __init__(self, manager: "MAVLinkManager", types: list[str]):
+    def __init__(self, manager: MAVLinkManager, types: list[str]):
         self._manager = manager
         self._types = types
         self._queue: asyncio.Queue = asyncio.Queue()
@@ -37,14 +39,50 @@ class Subscription:
         """Return the next matching message, or None on timeout."""
         try:
             return await asyncio.wait_for(self._queue.get(), timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return None
+
+    async def await_type(self, types: tuple[str, ...], timeout: float):
+        """Return the next queued message whose type is in `types`, else None.
+
+        Drains and discards other subscribed types that arrive first, until the deadline.
+        """
+        deadline = time.time() + timeout
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                return None
+            msg = await self.get(remaining)
+            if msg is None:
+                return None
+            if msg.get_type() in types:
+                return msg
+
+    async def request_until(
+        self, send, types: tuple[str, ...],
+        match_seq: int | None = None,
+        timeout: float = DEFAULT_PROTOCOL_TIMEOUT, retransmit: float = 0.25,
+    ):
+        """Send a request and wait for a matching reply, retransmitting on silence.
+
+        Request/response mission-protocol flows (download) are GCS-driven and the vehicle
+        sometimes ignores a single request, so re-send `send()` every `retransmit` seconds
+        until a message of `types` (and, if given, `seq == match_seq`) arrives or `timeout`.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            send()
+            window = min(retransmit, deadline - time.time())
+            msg = await self.await_type(types, window)
+            if msg is not None and (match_seq is None or getattr(msg, "seq", None) == match_seq):
+                return msg
+        return None
 
     def close(self) -> None:
         for t in self._types:
             self._manager.unregister_handler(t, self._on_msg)
 
-    def __enter__(self) -> "Subscription":
+    def __enter__(self) -> Subscription:
         return self
 
     def __exit__(self, *_exc) -> None:

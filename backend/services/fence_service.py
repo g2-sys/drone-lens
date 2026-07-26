@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import time
 from dataclasses import asdict, dataclass
 
 from pymavlink import mavutil
@@ -31,7 +29,7 @@ class FencePoint:
         return asdict(self)
 
     @staticmethod
-    def from_dict(d: dict) -> "FencePoint":
+    def from_dict(d: dict) -> FencePoint:
         return FencePoint(**{k: v for k, v in d.items() if k in FencePoint.__dataclass_fields__})
 
 
@@ -96,50 +94,52 @@ class FenceService:
         if conn is None:
             raise ConnectionError("Not connected")
 
-        conn.mav.mission_request_list_send(
-            conn.target_system, conn.target_component,
-            mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
-        )
+        with self.mav.subscribe(["MISSION_COUNT", "MISSION_ITEM_INT"]) as sub:
+            def send_list():
+                conn.mav.mission_request_list_send(
+                    conn.target_system, conn.target_component,
+                    mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
+                )
 
-        loop = asyncio.get_event_loop()
-        count_msg = await self._wait_for_msg("MISSION_COUNT", PROTOCOL_TIMEOUT)
-        if count_msg is None:
-            raise TimeoutError("No MISSION_COUNT for fence")
+            count_msg = await sub.request_until(send_list, ("MISSION_COUNT",))
+            if count_msg is None:
+                raise TimeoutError("No MISSION_COUNT for fence")
 
-        count = count_msg.count
-        items: list[FencePoint] = []
+            count = count_msg.count
+            items: list[FencePoint] = []
 
-        for seq in range(count):
-            conn.mav.mission_request_int_send(
-                conn.target_system, conn.target_component,
-                seq, mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
-            )
-            item_msg = await self._wait_for_msg("MISSION_ITEM_INT", PROTOCOL_TIMEOUT)
-            if item_msg is None:
-                raise TimeoutError(f"No fence item for seq {seq}")
+            for seq in range(count):
+                def send_req(s=seq):
+                    conn.mav.mission_request_int_send(
+                        conn.target_system, conn.target_component,
+                        s, mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
+                    )
+                item_msg = await sub.request_until(send_req, ("MISSION_ITEM_INT",), match_seq=seq)
+                if item_msg is None:
+                    raise TimeoutError(f"No fence item for seq {seq}")
 
-            cmd = item_msg.command
-            if cmd == mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION:
-                fp_type = "polygon_inclusion"
-            elif cmd == mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION:
-                fp_type = "polygon_exclusion"
-            elif cmd == mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION:
-                fp_type = "circle_inclusion"
-            elif cmd == mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION:
-                fp_type = "circle_exclusion"
-            elif cmd == mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT:
-                fp_type = "return_point"
-            else:
-                fp_type = f"unknown_{cmd}"
+                cmd = item_msg.command
+                if cmd == mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION:
+                    fp_type = "polygon_inclusion"
+                elif cmd == mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION:
+                    fp_type = "polygon_exclusion"
+                elif cmd == mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION:
+                    fp_type = "circle_inclusion"
+                elif cmd == mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION:
+                    fp_type = "circle_exclusion"
+                elif cmd == mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT:
+                    fp_type = "return_point"
+                else:
+                    fp_type = f"unknown_{cmd}"
 
-            items.append(FencePoint(
-                type=fp_type,
-                lat=item_msg.x / 1e7,
-                lng=item_msg.y / 1e7,
-                radius=item_msg.param1 if "circle" in fp_type else 0,
-                vertex_count=int(item_msg.param1) if "polygon" in fp_type else 0,
-                seq=seq,
-            ))
+                items.append(FencePoint(
+                    type=fp_type,
+                    lat=item_msg.x / 1e7,
+                    lng=item_msg.y / 1e7,
+                    radius=item_msg.param1 if "circle" in fp_type else 0,
+                    vertex_count=int(item_msg.param1) if "polygon" in fp_type else 0,
+                    seq=seq,
+                ))
 
         self._fence_items = items
         logger.info("Downloaded %d fence items", len(items))
@@ -152,39 +152,48 @@ class FenceService:
             raise ConnectionError("Not connected")
 
         count = len(items)
-        conn.mav.mission_count_send(
-            conn.target_system, conn.target_component,
-            count, mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
-        )
+        cmd_map = {
+            "polygon_inclusion": mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION,
+            "polygon_exclusion": mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION,
+            "circle_inclusion": mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION,
+            "circle_exclusion": mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION,
+            "return_point": mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT,
+        }
+        req_types = ("MISSION_REQUEST_INT", "MISSION_REQUEST", "MISSION_ACK")
 
-        for i in range(count):
-            req = await self._wait_for_msg("MISSION_REQUEST_INT", PROTOCOL_TIMEOUT)
-            if req is None:
-                raise TimeoutError(f"No request for fence item {i}")
-
-            fp = items[req.seq]
-            cmd_map = {
-                "polygon_inclusion": mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION,
-                "polygon_exclusion": mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION,
-                "circle_inclusion": mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION,
-                "circle_exclusion": mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION,
-                "return_point": mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT,
-            }
-            cmd = cmd_map.get(fp.type, mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION)
-
-            param1 = fp.radius if "circle" in fp.type else fp.vertex_count
-
-            conn.mav.mission_item_int_send(
+        with self.mav.subscribe(list(req_types)) as sub:
+            conn.mav.mission_count_send(
                 conn.target_system, conn.target_component,
-                req.seq, mavutil.mavlink.MAV_FRAME_GLOBAL, cmd,
-                0, 1,  # current, autocontinue
-                param1, 0, 0, 0,
-                int(fp.lat * 1e7), int(fp.lng * 1e7), 0,
-                mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
+                count, mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
             )
 
-        ack = await self._wait_for_msg("MISSION_ACK", PROTOCOL_TIMEOUT)
-        if ack is None or ack.type != mavutil.mavlink.MAV_MISSION_ACCEPTED:
+            ack = None
+            while True:
+                msg = await sub.await_type(req_types, PROTOCOL_TIMEOUT)
+                if msg is None:
+                    raise TimeoutError("No fence request/ACK from vehicle")
+                if msg.get_type() == "MISSION_ACK":
+                    ack = msg
+                    break
+
+                seq = msg.seq
+                if not 0 <= seq < count:
+                    continue
+
+                fp = items[seq]
+                cmd = cmd_map.get(fp.type, mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION)
+                param1 = fp.radius if "circle" in fp.type else fp.vertex_count
+
+                conn.mav.mission_item_int_send(
+                    conn.target_system, conn.target_component,
+                    seq, mavutil.mavlink.MAV_FRAME_GLOBAL, cmd,
+                    0, 1,  # current, autocontinue
+                    param1, 0, 0, 0,
+                    int(fp.lat * 1e7), int(fp.lng * 1e7), 0,
+                    mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
+                )
+
+        if ack.type != mavutil.mavlink.MAV_MISSION_ACCEPTED:
             raise RuntimeError("Fence upload rejected")
 
         self._fence_items = items
@@ -196,21 +205,10 @@ class FenceService:
         conn = self.mav.connection
         if conn is None:
             raise ConnectionError("Not connected")
-        conn.mav.mission_clear_all_send(
-            conn.target_system, conn.target_component,
-            mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
-        )
-        ack = await self._wait_for_msg("MISSION_ACK", PROTOCOL_TIMEOUT)
-        self._fence_items = []
-
-    async def _wait_for_msg(self, msg_type: str, timeout: float):
-        loop = asyncio.get_event_loop()
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            msg = await loop.run_in_executor(
-                None,
-                lambda: self.mav.connection.recv_match(type=msg_type, blocking=True, timeout=0.5),
+        with self.mav.subscribe(["MISSION_ACK"]) as sub:
+            conn.mav.mission_clear_all_send(
+                conn.target_system, conn.target_component,
+                mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
             )
-            if msg is not None:
-                return msg
-        return None
+            await sub.await_type(("MISSION_ACK",), PROTOCOL_TIMEOUT)
+        self._fence_items = []

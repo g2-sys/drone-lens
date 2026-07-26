@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -37,7 +36,7 @@ class WaypointItem:
         return asdict(self)
 
     @staticmethod
-    def from_dict(d: dict) -> "WaypointItem":
+    def from_dict(d: dict) -> WaypointItem:
         return WaypointItem(**{k: v for k, v in d.items() if k in WaypointItem.__dataclass_fields__})
 
 
@@ -79,7 +78,7 @@ class MissionService:
                     mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
                 )
 
-            count_msg = await self._request_until(sub, send_list, ("MISSION_COUNT",))
+            count_msg = await sub.request_until(send_list, ("MISSION_COUNT",))
             if count_msg is None:
                 raise TimeoutError("No MISSION_COUNT received")
 
@@ -101,8 +100,8 @@ class MissionService:
                         mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
                     )
 
-                item_msg = await self._request_until(
-                    sub, send_req, ("MISSION_ITEM_INT",), match_seq=seq,
+                item_msg = await sub.request_until(
+                    send_req, ("MISSION_ITEM_INT",), match_seq=seq,
                 )
                 if item_msg is None:
                     raise TimeoutError(f"No MISSION_ITEM_INT for seq {seq}")
@@ -165,7 +164,7 @@ class MissionService:
 
             ack_msg = None
             while True:
-                msg = await self._await_msg(sub, req_types, PROTOCOL_TIMEOUT)
+                msg = await sub.await_type(req_types, PROTOCOL_TIMEOUT)
                 if msg is None:
                     raise TimeoutError("No MISSION_REQUEST/ACK from vehicle")
 
@@ -211,7 +210,7 @@ class MissionService:
                 mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
             )
 
-            ack_msg = await self._await_msg(sub, ("MISSION_ACK",), PROTOCOL_TIMEOUT)
+            ack_msg = await sub.await_type(("MISSION_ACK",), PROTOCOL_TIMEOUT)
             if ack_msg is None:
                 raise TimeoutError("No MISSION_ACK received")
 
@@ -257,40 +256,3 @@ class MissionService:
     def cached_items(self) -> list[WaypointItem]:
         return self._mission_items
 
-    @staticmethod
-    async def _await_msg(sub, types: tuple[str, ...], timeout: float) -> object | None:
-        """Return the next subscribed message whose type is in `types`, or None on timeout.
-
-        Drains any other subscribed types that arrive first, until the deadline.
-        """
-        deadline = time.time() + timeout
-        while True:
-            remaining = deadline - time.time()
-            if remaining <= 0:
-                return None
-            msg = await sub.get(remaining)
-            if msg is None:
-                return None
-            if msg.get_type() in types:
-                return msg
-
-    @staticmethod
-    async def _request_until(
-        sub, send, types: tuple[str, ...],
-        match_seq: int | None = None,
-        timeout: float = PROTOCOL_TIMEOUT, retransmit: float = 0.25,
-    ) -> object | None:
-        """Send a request and wait for a matching reply, retransmitting on silence.
-
-        The mission download is GCS-driven, and ArduPilot/SITL sometimes ignores a
-        single request, so re-send `send()` every `retransmit` seconds until a message
-        of `types` (and, if given, `seq == match_seq`) arrives or `timeout` elapses.
-        """
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            send()
-            window = min(retransmit, deadline - time.time())
-            msg = await MissionService._await_msg(sub, types, window)
-            if msg is not None and (match_seq is None or getattr(msg, "seq", None) == match_seq):
-                return msg
-        return None
