@@ -11,6 +11,7 @@ from pathlib import Path
 from pymavlink import mavutil
 
 from core.mavlink_manager import MAVLinkManager
+from core.vehicle_state import get_vehicle_state
 
 logger = logging.getLogger("dronelens.mission")
 
@@ -121,9 +122,25 @@ class MissionService:
                 )
                 items.append(wp)
 
-        self._mission_items = items
-        logger.info("Downloaded %d mission items", len(items))
-        return items
+        # Slot 0 is ArduPilot's HOME item (GPS-managed) — drop it so the caller
+        # sees only the user's commands (TAKEOFF first).
+        user_items = items[1:]
+        self._mission_items = user_items
+        logger.info("Downloaded %d mission items (dropped home slot)", len(user_items))
+        return user_items
+
+    @staticmethod
+    def _make_home_item(items: list[WaypointItem]) -> WaypointItem:
+        """Build the mission HOME item (slot 0).
+
+        ArduPilot overwrites this with the GPS home at arm, so the coordinate is a
+        placeholder — use the vehicle's current home if known, else the first command.
+        """
+        state = get_vehicle_state()
+        lat = state.home_lat or (items[0].lat if items else 0.0)
+        lng = state.home_lng or (items[0].lng if items else 0.0)
+        alt = state.home_alt or 0.0
+        return WaypointItem(seq=0, command=CMD_NAV_WAYPOINT, lat=lat, lng=lng, alt=alt, frame=0)
 
     async def upload_mission(self, items: list[WaypointItem]) -> bool:
         """Upload mission to vehicle."""
@@ -131,8 +148,11 @@ class MissionService:
         if conn is None:
             raise ConnectionError("Not connected")
 
-        count = len(items)
-        logger.info("Uploading %d mission items", count)
+        # ArduPilot reserves mission slot 0 for HOME (auto-set from GPS). Prepend a
+        # home placeholder so the user's commands (TAKEOFF first) start at slot 1.
+        wire_items = [self._make_home_item(items)] + items
+        count = len(wire_items)
+        logger.info("Uploading %d mission items (incl. home slot)", count)
 
         req_types = ("MISSION_REQUEST_INT", "MISSION_REQUEST", "MISSION_ACK")
         with self.mav.subscribe(list(req_types)) as sub:
@@ -157,7 +177,7 @@ class MissionService:
                 if not 0 <= seq < count:
                     continue
 
-                wp = items[seq]
+                wp = wire_items[seq]
                 conn.mav.mission_item_int_send(
                     conn.target_system, conn.target_component,
                     seq,
@@ -258,7 +278,7 @@ class MissionService:
     async def _request_until(
         sub, send, types: tuple[str, ...],
         match_seq: int | None = None,
-        timeout: float = PROTOCOL_TIMEOUT, retransmit: float = 0.8,
+        timeout: float = PROTOCOL_TIMEOUT, retransmit: float = 0.25,
     ) -> object | None:
         """Send a request and wait for a matching reply, retransmitting on silence.
 
