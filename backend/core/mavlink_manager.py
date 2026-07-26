@@ -14,6 +14,43 @@ from core.config import MAVLinkConfig
 logger = logging.getLogger("dronelens.mavlink")
 
 
+class Subscription:
+    """One-shot/streaming message subscription routed through the single receive loop.
+
+    Registers a handler for each message type via the manager's handler registry, so
+    protocol replies (MISSION_REQUEST_INT, MISSION_ACK, ...) are delivered by the one
+    `_receive_loop` instead of a second competing `recv_match` on the shared connection.
+    Handlers run in the event-loop thread, so `put_nowait` is safe.
+    """
+
+    def __init__(self, manager: "MAVLinkManager", types: list[str]):
+        self._manager = manager
+        self._types = types
+        self._queue: asyncio.Queue = asyncio.Queue()
+        for t in types:
+            manager.register_handler(t, self._on_msg)
+
+    def _on_msg(self, msg) -> None:
+        self._queue.put_nowait(msg)
+
+    async def get(self, timeout: float):
+        """Return the next matching message, or None on timeout."""
+        try:
+            return await asyncio.wait_for(self._queue.get(), timeout)
+        except asyncio.TimeoutError:
+            return None
+
+    def close(self) -> None:
+        for t in self._types:
+            self._manager.unregister_handler(t, self._on_msg)
+
+    def __enter__(self) -> "Subscription":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
+
 class MAVLinkManager:
     """Singleton managing the pymavlink connection to the flight controller."""
 
@@ -68,6 +105,14 @@ class MAVLinkManager:
             self._handlers[msg_type] = [
                 h for h in self._handlers[msg_type] if h is not handler
             ]
+
+    def subscribe(self, types: list[str]) -> Subscription:
+        """Subscribe to message types, delivered via the single receive loop.
+
+        Use for request/response protocol flows (mission/fence/rally) instead of
+        calling `recv_match` directly, which races the receive loop and drops messages.
+        """
+        return Subscription(self, types)
 
     def send_message(self, msg) -> None:
         """Send a MAVLink message."""
@@ -164,6 +209,27 @@ class MAVLinkManager:
                 logger.exception("Error sending heartbeat")
             await asyncio.sleep(1.0)
 
+    def _drain_messages(self) -> list:
+        """Block briefly for the next message, then drain all buffered ones.
+
+        Reading one message per executor round-trip bottlenecks under the telemetry
+        message rate, delaying request/response protocol replies (mission/fence/rally).
+        Draining the whole buffer each iteration keeps the loop from falling behind.
+        """
+        conn = self.connection
+        if conn is None:
+            return []
+        out: list = []
+        first = conn.recv_match(blocking=True, timeout=0.1)
+        if first is not None:
+            out.append(first)
+            while True:
+                m = conn.recv_match(blocking=False)
+                if m is None:
+                    break
+                out.append(m)
+        return out
+
     async def _receive_loop(self) -> None:
         """Receive MAVLink messages and dispatch to handlers."""
         loop = asyncio.get_event_loop()
@@ -173,31 +239,26 @@ class MAVLinkManager:
                     await asyncio.sleep(0.1)
                     continue
 
-                # Run blocking recv_match in thread pool
-                msg = await loop.run_in_executor(
-                    None,
-                    lambda: self.connection.recv_match(blocking=True, timeout=0.1),
-                )
+                # Run blocking recv in thread pool, draining the whole buffer at once.
+                msgs = await loop.run_in_executor(None, self._drain_messages)
 
-                if msg is None:
-                    continue
+                for msg in msgs:
+                    msg_type = msg.get_type()
+                    if msg_type == "BAD_DATA":
+                        continue
 
-                msg_type = msg.get_type()
-                if msg_type == "BAD_DATA":
-                    continue
-
-                # Dispatch to registered handlers
-                handlers = self._handlers.get(msg_type, [])
-                for handler in handlers:
-                    try:
-                        result = handler(msg)
-                        # Support async handlers
-                        if asyncio.iscoroutine(result):
-                            await result
-                    except Exception:
-                        logger.exception(
-                            "Error in handler for %s", msg_type
-                        )
+                    # Dispatch to registered handlers
+                    handlers = self._handlers.get(msg_type, [])
+                    for handler in handlers:
+                        try:
+                            result = handler(msg)
+                            # Support async handlers
+                            if asyncio.iscoroutine(result):
+                                await result
+                        except Exception:
+                            logger.exception(
+                                "Error in handler for %s", msg_type
+                            )
 
             except asyncio.CancelledError:
                 break

@@ -26,11 +26,16 @@ const trailLength = ref(parseInt(localStorage.getItem('trail_length') || '500'))
 const altitudeUnit = ref(localStorage.getItem('altitude_unit') || 'meters')
 const speedUnit = ref(localStorage.getItem('speed_unit') || 'ms')
 
+const videoRtsp = ref('')
+const videoCsi = ref('')
+const videoUsb = ref('')
+
 const sections = [
   { id: 'connection', label: 'Connection' },
   { id: 'map', label: 'Map' },
   { id: 'display', label: 'Display' },
   { id: 'units', label: 'Units' },
+  { id: 'video', label: 'Video' },
   { id: 'about', label: 'About' },
 ]
 const activeSection = ref('connection')
@@ -67,7 +72,37 @@ function saveUnitSettings() {
   toast.success('Unit settings saved')
 }
 
-onMounted(() => loadConfig())
+function syncVideoSource(res: { rtsp_uri?: string; csi_sensor_id?: number; usb_device?: string }) {
+  videoRtsp.value = res.rtsp_uri ?? ''
+  videoCsi.value = res.csi_sensor_id != null ? String(res.csi_sensor_id) : ''
+  videoUsb.value = res.usb_device ?? ''
+}
+
+async function loadVideoConfig() {
+  try {
+    syncVideoSource(await api.get('/api/video/source'))
+  } catch { /* video source endpoint might not exist yet */ }
+}
+
+async function loadVideoSource(kind: 'rtsp' | 'csi' | 'usb') {
+  const map = {
+    rtsp: { ref: videoRtsp, label: 'RTSP' },
+    csi: { ref: videoCsi, label: 'MIPI/CSI' },
+    usb: { ref: videoUsb, label: 'USB frame grabber' },
+  }[kind]
+  try {
+    const res = await api.post('/api/video/source', { source_type: kind, uri: map.ref.value })
+    syncVideoSource(res)
+    toast.success(`Now streaming ${map.label} source`)
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : `Failed to load ${map.label} source`)
+  }
+}
+
+onMounted(() => {
+  loadConfig()
+  loadVideoConfig()
+})
 </script>
 
 <template>
@@ -186,6 +221,41 @@ onMounted(() => loadConfig())
             </select>
           </div>
           <button class="w-full py-2 rounded-lg text-xs font-bold bg-drone-accent/20 text-drone-accent border border-drone-accent/50" @click="saveUnitSettings">Save Unit Settings</button>
+        </div>
+      </template>
+
+      <!-- Video -->
+      <template v-if="activeSection === 'video'">
+        <div class="bg-drone-surface border border-drone-border rounded-lg p-4 space-y-3">
+          <h2 class="text-sm font-bold text-drone-text">Video Source</h2>
+          <p class="text-[10px] text-drone-muted">Enter the routing for each source and press Load to switch the live stream to it.</p>
+
+          <div>
+            <label class="text-xs text-drone-muted block mb-1">RTSP Stream</label>
+            <div class="flex gap-2">
+              <input v-model="videoRtsp" type="text" placeholder="rtsp://127.0.0.1:8555/cam"
+                class="flex-1 min-w-0 bg-drone-bg border border-drone-border rounded px-2 py-1.5 text-xs text-drone-text" />
+              <button class="shrink-0 px-3 py-1.5 rounded text-xs font-bold bg-drone-accent/20 text-drone-accent border border-drone-accent/50" @click="loadVideoSource('rtsp')">Load</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="text-xs text-drone-muted block mb-1">MIPI / CSI Camera</label>
+            <div class="flex gap-2">
+              <input v-model="videoCsi" type="text" placeholder="0"
+                class="flex-1 min-w-0 bg-drone-bg border border-drone-border rounded px-2 py-1.5 text-xs text-drone-text" />
+              <button class="shrink-0 px-3 py-1.5 rounded text-xs font-bold bg-drone-accent/20 text-drone-accent border border-drone-accent/50" @click="loadVideoSource('csi')">Load</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="text-xs text-drone-muted block mb-1">USB Frame Grabber</label>
+            <div class="flex gap-2">
+              <input v-model="videoUsb" type="text" placeholder="/dev/video0"
+                class="flex-1 min-w-0 bg-drone-bg border border-drone-border rounded px-2 py-1.5 text-xs text-drone-text" />
+              <button class="shrink-0 px-3 py-1.5 rounded text-xs font-bold bg-drone-accent/20 text-drone-accent border border-drone-accent/50" @click="loadVideoSource('usb')">Load</button>
+            </div>
+          </div>
         </div>
       </template>
 

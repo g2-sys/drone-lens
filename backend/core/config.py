@@ -134,8 +134,10 @@ def _dict_to_dataclass(cls, data: dict):
 
 def load_config(path: Path | None = None) -> AppConfig:
     """Load configuration from YAML file."""
+    global _config_path
     if path is None:
         path = _find_config_path()
+    _config_path = path
 
     with open(path) as f:
         raw = yaml.safe_load(f) or {}
@@ -145,6 +147,12 @@ def load_config(path: Path | None = None) -> AppConfig:
 
 # Module-level singleton, initialized on first import or explicitly
 _config: AppConfig | None = None
+_config_path: Path | None = None
+
+
+def get_config_path() -> Path | None:
+    """Return the filesystem path config was loaded from (None if not yet loaded)."""
+    return _config_path
 
 
 def get_config() -> AppConfig:

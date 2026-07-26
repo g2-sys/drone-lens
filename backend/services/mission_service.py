@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
@@ -71,52 +70,56 @@ class MissionService:
         if conn is None:
             raise ConnectionError("Not connected")
 
-        # Request mission count
-        conn.mav.mission_request_list_send(
-            conn.target_system, conn.target_component,
-            mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
-        )
+        with self.mav.subscribe(["MISSION_COUNT", "MISSION_ITEM_INT"]) as sub:
+            # Request the count, retransmitting if the vehicle doesn't answer.
+            def send_list():
+                conn.mav.mission_request_list_send(
+                    conn.target_system, conn.target_component,
+                    mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
+                )
 
-        # Wait for MISSION_COUNT
-        count_msg = await self._wait_for_msg("MISSION_COUNT", PROTOCOL_TIMEOUT)
-        if count_msg is None:
-            raise TimeoutError("No MISSION_COUNT received")
+            count_msg = await self._request_until(sub, send_list, ("MISSION_COUNT",))
+            if count_msg is None:
+                raise TimeoutError("No MISSION_COUNT received")
 
-        count = count_msg.count
-        logger.info("Vehicle has %d mission items", count)
+            count = count_msg.count
+            logger.info("Vehicle has %d mission items", count)
 
-        if count == 0:
-            self._mission_items = []
-            return []
+            if count == 0:
+                self._mission_items = []
+                return []
 
-        items: list[WaypointItem] = []
+            items: list[WaypointItem] = []
 
-        for seq in range(count):
-            # Request each item
-            conn.mav.mission_request_int_send(
-                conn.target_system, conn.target_component,
-                seq,
-                mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
-            )
+            for seq in range(count):
+                # Request each item, retransmitting until it arrives (GCS-driven flow).
+                def send_req(s=seq):
+                    conn.mav.mission_request_int_send(
+                        conn.target_system, conn.target_component,
+                        s,
+                        mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
+                    )
 
-            item_msg = await self._wait_for_msg("MISSION_ITEM_INT", PROTOCOL_TIMEOUT)
-            if item_msg is None:
-                raise TimeoutError(f"No MISSION_ITEM_INT for seq {seq}")
+                item_msg = await self._request_until(
+                    sub, send_req, ("MISSION_ITEM_INT",), match_seq=seq,
+                )
+                if item_msg is None:
+                    raise TimeoutError(f"No MISSION_ITEM_INT for seq {seq}")
 
-            wp = WaypointItem(
-                seq=item_msg.seq,
-                command=item_msg.command,
-                lat=item_msg.x / 1e7,
-                lng=item_msg.y / 1e7,
-                alt=item_msg.z,
-                frame=item_msg.frame,
-                param1=item_msg.param1,
-                param2=item_msg.param2,
-                param3=item_msg.param3,
-                param4=item_msg.param4,
-                autocontinue=item_msg.autocontinue,
-            )
-            items.append(wp)
+                wp = WaypointItem(
+                    seq=item_msg.seq,
+                    command=item_msg.command,
+                    lat=item_msg.x / 1e7,
+                    lng=item_msg.y / 1e7,
+                    alt=item_msg.z,
+                    frame=item_msg.frame,
+                    param1=item_msg.param1,
+                    param2=item_msg.param2,
+                    param3=item_msg.param3,
+                    param4=item_msg.param4,
+                    autocontinue=item_msg.autocontinue,
+                )
+                items.append(wp)
 
         self._mission_items = items
         logger.info("Downloaded %d mission items", len(items))
@@ -131,46 +134,43 @@ class MissionService:
         count = len(items)
         logger.info("Uploading %d mission items", count)
 
-        # Send count
-        conn.mav.mission_count_send(
-            conn.target_system, conn.target_component,
-            count,
-            mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
-        )
-
-        for i in range(count):
-            # Wait for vehicle to request each item
-            req_msg = await self._wait_for_msg("MISSION_REQUEST_INT", PROTOCOL_TIMEOUT)
-            if req_msg is None:
-                # Try legacy MISSION_REQUEST
-                req_msg = await self._wait_for_msg("MISSION_REQUEST", 2.0)
-                if req_msg is None:
-                    raise TimeoutError(f"No MISSION_REQUEST for item {i}")
-
-            seq = req_msg.seq
-            if seq >= count:
-                break
-
-            wp = items[seq]
-
-            conn.mav.mission_item_int_send(
+        req_types = ("MISSION_REQUEST_INT", "MISSION_REQUEST", "MISSION_ACK")
+        with self.mav.subscribe(list(req_types)) as sub:
+            # Send count, then serve each item the vehicle requests until it ACKs.
+            conn.mav.mission_count_send(
                 conn.target_system, conn.target_component,
-                seq,
-                wp.frame,
-                wp.command,
-                0,  # current (0 for all except home)
-                wp.autocontinue,
-                wp.param1, wp.param2, wp.param3, wp.param4,
-                int(wp.lat * 1e7),
-                int(wp.lng * 1e7),
-                wp.alt,
+                count,
                 mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
             )
 
-        # Wait for ACK
-        ack_msg = await self._wait_for_msg("MISSION_ACK", PROTOCOL_TIMEOUT)
-        if ack_msg is None:
-            raise TimeoutError("No MISSION_ACK received")
+            ack_msg = None
+            while True:
+                msg = await self._await_msg(sub, req_types, PROTOCOL_TIMEOUT)
+                if msg is None:
+                    raise TimeoutError("No MISSION_REQUEST/ACK from vehicle")
+
+                if msg.get_type() == "MISSION_ACK":
+                    ack_msg = msg
+                    break
+
+                seq = msg.seq
+                if not 0 <= seq < count:
+                    continue
+
+                wp = items[seq]
+                conn.mav.mission_item_int_send(
+                    conn.target_system, conn.target_component,
+                    seq,
+                    wp.frame,
+                    wp.command,
+                    0,  # current (0 for all except home)
+                    wp.autocontinue,
+                    wp.param1, wp.param2, wp.param3, wp.param4,
+                    int(wp.lat * 1e7),
+                    int(wp.lng * 1e7),
+                    wp.alt,
+                    mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
+                )
 
         if ack_msg.type != mavutil.mavlink.MAV_MISSION_ACCEPTED:
             raise RuntimeError(f"Mission upload rejected: type={ack_msg.type}")
@@ -185,14 +185,15 @@ class MissionService:
         if conn is None:
             raise ConnectionError("Not connected")
 
-        conn.mav.mission_clear_all_send(
-            conn.target_system, conn.target_component,
-            mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
-        )
+        with self.mav.subscribe(["MISSION_ACK"]) as sub:
+            conn.mav.mission_clear_all_send(
+                conn.target_system, conn.target_component,
+                mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
+            )
 
-        ack_msg = await self._wait_for_msg("MISSION_ACK", PROTOCOL_TIMEOUT)
-        if ack_msg is None:
-            raise TimeoutError("No MISSION_ACK received")
+            ack_msg = await self._await_msg(sub, ("MISSION_ACK",), PROTOCOL_TIMEOUT)
+            if ack_msg is None:
+                raise TimeoutError("No MISSION_ACK received")
 
         self._mission_items = []
         logger.info("Mission cleared")
@@ -236,19 +237,40 @@ class MissionService:
     def cached_items(self) -> list[WaypointItem]:
         return self._mission_items
 
-    async def _wait_for_msg(self, msg_type: str, timeout: float) -> object | None:
-        """Wait for a specific MAVLink message type."""
-        loop = asyncio.get_event_loop()
-        deadline = time.time() + timeout
+    @staticmethod
+    async def _await_msg(sub, types: tuple[str, ...], timeout: float) -> object | None:
+        """Return the next subscribed message whose type is in `types`, or None on timeout.
 
-        while time.time() < deadline:
-            msg = await loop.run_in_executor(
-                None,
-                lambda: self.mav.connection.recv_match(
-                    type=msg_type, blocking=True, timeout=0.5,
-                ),
-            )
-            if msg is not None:
+        Drains any other subscribed types that arrive first, until the deadline.
+        """
+        deadline = time.time() + timeout
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                return None
+            msg = await sub.get(remaining)
+            if msg is None:
+                return None
+            if msg.get_type() in types:
                 return msg
 
+    @staticmethod
+    async def _request_until(
+        sub, send, types: tuple[str, ...],
+        match_seq: int | None = None,
+        timeout: float = PROTOCOL_TIMEOUT, retransmit: float = 0.8,
+    ) -> object | None:
+        """Send a request and wait for a matching reply, retransmitting on silence.
+
+        The mission download is GCS-driven, and ArduPilot/SITL sometimes ignores a
+        single request, so re-send `send()` every `retransmit` seconds until a message
+        of `types` (and, if given, `seq == match_seq`) arrives or `timeout` elapses.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            send()
+            window = min(retransmit, deadline - time.time())
+            msg = await MissionService._await_msg(sub, types, window)
+            if msg is not None and (match_seq is None or getattr(msg, "seq", None) == match_seq):
+                return msg
         return None

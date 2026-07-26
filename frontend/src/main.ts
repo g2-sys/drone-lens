@@ -27,24 +27,9 @@ const router = createRouter({
       component: () => import('./views/CalibrationView.vue'),
     },
     {
-      path: '/fence',
-      name: 'fence',
-      component: () => import('./views/FenceView.vue'),
-    },
-    {
       path: '/logs',
       name: 'logs',
       component: () => import('./views/LogsView.vue'),
-    },
-    {
-      path: '/joystick',
-      name: 'joystick',
-      component: () => import('./views/JoystickView.vue'),
-    },
-    {
-      path: '/video',
-      name: 'video',
-      component: () => import('./views/VideoView.vue'),
     },
     {
       path: '/settings',

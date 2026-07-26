@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
 
 from services.video_service import VideoService, VideoUnavailableError
 
@@ -37,6 +38,26 @@ async def video_info():
 async def video_health():
     """Return current video service health."""
     return _svc().health_check().to_dict()
+
+
+class VideoSourceRequest(BaseModel):
+    source_type: str
+    uri: str
+
+
+@router.get("/source")
+async def get_video_source():
+    """Return the current editable video source fields (for the Settings UI)."""
+    return _svc().current_source()
+
+
+@router.post("/source")
+async def set_video_source(req: VideoSourceRequest):
+    """Switch the active video source and persist it for next boot."""
+    try:
+        return _svc().set_source(req.source_type, req.uri)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @ws_router.websocket("/ws/video")

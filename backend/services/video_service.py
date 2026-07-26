@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import shlex
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from fastapi import WebSocket
 
-from core.config import VideoConfig
+from core.config import VideoConfig, get_config_path
 
 logger = logging.getLogger("dronelens.video")
+
+_VALID_SOURCE_TYPES = ("rtsp", "csi", "usb")
 
 
 class VideoUnavailableError(RuntimeError):
@@ -50,6 +54,79 @@ class VideoService:
         self.Gst: Any = None
         self.GstWebRTC: Any = None
         self.GstSdp: Any = None
+
+        cfg_path = get_config_path()
+        self._state_path = (cfg_path.parent if cfg_path else Path.cwd()) / "video_source.json"
+        self._load_persisted_source()
+
+    def current_source(self) -> dict:
+        """Return the editable source fields (raw, un-redacted) for the Settings UI."""
+        return {
+            "source_type": self.config.source_type,
+            "rtsp_uri": self.config.rtsp_uri,
+            "csi_sensor_id": self.config.csi_sensor_id,
+            "usb_device": self.config.usb_device,
+        }
+
+    def set_source(self, source_type: str, uri: str) -> dict:
+        """Switch the active video source and persist it for next boot.
+
+        Mutates self.config; the next WebRTC connection builds its pipeline from it.
+        Raises ValueError on invalid input.
+        """
+        source_type = (source_type or "").strip().lower()
+        if source_type not in _VALID_SOURCE_TYPES:
+            raise ValueError(
+                f"Unsupported source_type '{source_type}'. Must be one of {_VALID_SOURCE_TYPES}."
+            )
+        uri = (uri or "").strip()
+        if source_type == "rtsp":
+            if not uri:
+                raise ValueError("RTSP source requires a non-empty URI.")
+            self.config.rtsp_uri = uri
+        elif source_type == "usb":
+            if not uri:
+                raise ValueError("USB source requires a non-empty device path.")
+            self.config.usb_device = uri
+        elif source_type == "csi":
+            try:
+                self.config.csi_sensor_id = int(uri)
+            except (TypeError, ValueError):
+                raise ValueError("CSI source requires an integer sensor id (e.g. 0).")
+
+        self.config.source_type = source_type
+        self._persist_source()
+        logger.info("Video source switched to %s (%s)", source_type, uri)
+        return self.current_source()
+
+    def _load_persisted_source(self) -> None:
+        """Overlay the last-selected source (if any) onto config at startup."""
+        if not self._state_path.exists():
+            return
+        try:
+            data = json.loads(self._state_path.read_text())
+        except Exception as exc:
+            logger.warning("Could not read %s: %s", self._state_path, exc)
+            return
+        st = str(data.get("source_type", "")).lower()
+        if st in _VALID_SOURCE_TYPES:
+            self.config.source_type = st
+        if isinstance(data.get("rtsp_uri"), str) and data["rtsp_uri"]:
+            self.config.rtsp_uri = data["rtsp_uri"]
+        if isinstance(data.get("usb_device"), str) and data["usb_device"]:
+            self.config.usb_device = data["usb_device"]
+        try:
+            self.config.csi_sensor_id = int(data["csi_sensor_id"])
+        except (KeyError, TypeError, ValueError):
+            pass
+        logger.info("Restored persisted video source: %s", self.config.source_type)
+
+    def _persist_source(self) -> None:
+        try:
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            self._state_path.write_text(json.dumps(self.current_source(), indent=2))
+        except Exception as exc:
+            logger.error("Failed to persist video source to %s: %s", self._state_path, exc)
 
     @property
     def gst_available(self) -> bool:

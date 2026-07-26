@@ -30,10 +30,7 @@ const mainTabs = [
 
 const moreTabs = [
   { name: 'calibration', label: 'Calibration' },
-  { name: 'fence', label: 'Fence' },
   { name: 'logs', label: 'Logs' },
-  { name: 'joystick', label: 'Joystick' },
-  { name: 'video', label: 'Video' },
   { name: 'settings', label: 'Settings' },
 ]
 
@@ -135,7 +132,7 @@ function closeMore() {
       <!-- More dropdown -->
       <div
         v-if="showMoreMenu"
-        class="absolute bottom-full right-0 mb-1 mr-1 bg-drone-surface border border-drone-border rounded-lg shadow-xl overflow-hidden min-w-[160px] z-50"
+        class="absolute bottom-full right-0 mb-1 mr-1 bg-drone-surface border border-drone-border rounded-lg shadow-xl overflow-hidden min-w-[160px] z-[2000]"
         @click.stop
       >
         <button
