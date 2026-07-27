@@ -17,6 +17,7 @@ from services.telemetry_service import TelemetryService
 from services.mission_service import MissionService
 from services.param_service import ParamService
 from services.fence_service import FenceService
+from services.rally_service import RallyService
 from services.calibration_service import CalibrationService
 from services.log_service import LogService
 from services.joystick_service import JoystickService
@@ -28,6 +29,7 @@ from api.routes_status import router as status_router
 from api.routes_mission import router as mission_router, set_mission_service
 from api.routes_params import router as params_router, set_param_service
 from api.routes_fence import router as fence_router, set_fence_service
+from api.routes_rally import router as rally_router, set_rally_service
 from api.routes_calibration import router as calibration_router, set_calibration_service
 from api.routes_logs import router as logs_router, set_log_service
 from api.routes_video import router as video_router, ws_router as video_ws_router, set_video_service
@@ -74,6 +76,10 @@ async def lifespan(app: FastAPI):
     # Initialize fence service
     fence_svc = FenceService(mav_manager, param_svc)
     set_fence_service(fence_svc)
+
+    # Initialize rally service
+    rally_svc = RallyService(mav_manager)
+    set_rally_service(rally_svc)
 
     # Initialize calibration service
     cal_svc = CalibrationService(mav_manager)
@@ -145,6 +151,7 @@ def create_app() -> FastAPI:
     app.include_router(mission_router)
     app.include_router(params_router)
     app.include_router(fence_router)
+    app.include_router(rally_router)
     app.include_router(calibration_router)
     app.include_router(logs_router)
     app.include_router(video_router)

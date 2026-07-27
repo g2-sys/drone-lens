@@ -11,7 +11,7 @@ const props = defineProps<{ map: L.Map; active: boolean }>()
 const api = useApi()
 const toast = useToast()
 const telemetry = useTelemetry()
-const { fenceZones } = usePlan()
+const { fenceZones, clearAll, showEraseConfirm } = usePlan()
 
 // Drawing state (local to the editor)
 const tool = ref<'polygon' | 'circle' | null>(null)
@@ -319,6 +319,14 @@ onUnmounted(() => {
         class="py-2 px-3 rounded-lg text-xs font-bold text-drone-danger border border-drone-danger/30"
         @click="clearZones"
       >Clear</button>
+      <button
+        class="py-2 px-3 rounded-lg text-xs font-bold bg-drone-danger/20 text-drone-danger border border-drone-danger/50"
+        @click="clearAll"
+      >Clear All</button>
+      <button
+        class="py-2 px-3 rounded-lg text-xs font-bold bg-drone-danger text-white"
+        @click="showEraseConfirm = true"
+      >ERASE PLAN</button>
     </div>
   </template>
 </template>

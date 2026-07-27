@@ -6,6 +6,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import MissionEditor from '@/components/plan/MissionEditor.vue'
 import FenceEditor from '@/components/plan/FenceEditor.vue'
+import RallyEditor from '@/components/plan/RallyEditor.vue'
 
 const telemetry = useTelemetry()
 const plan = usePlan()
@@ -110,14 +111,7 @@ onUnmounted(() => {
     <template v-if="mapReady">
       <MissionEditor :map="map!" :active="mode === 'mission'" />
       <FenceEditor :map="map!" :active="mode === 'fence'" />
-
-      <!-- Rally placeholder (built in the next phase) -->
-      <div
-        v-if="mode === 'rally'"
-        class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[1000] bg-drone-surface/90 border border-drone-border rounded-lg px-4 py-3 text-sm text-drone-muted text-center"
-      >
-        Rally editor — coming in the next phase
-      </div>
+      <RallyEditor :map="map!" :active="mode === 'rally'" />
     </template>
 
     <!-- Unified action bar: uploads/downloads mission + fence + rally together -->
@@ -132,6 +126,30 @@ onUnmounted(() => {
         :disabled="plan.isDownloading.value"
         @click="downloadPlan()"
       >{{ plan.isDownloading.value ? 'Loading...' : 'Download Plan' }}</button>
+    </div>
+
+    <!-- ERASE PLAN confirmation (shared across all modes) -->
+    <div
+      v-if="plan.showEraseConfirm.value"
+      class="fixed inset-0 z-[9998] bg-black/60 flex items-center justify-center p-6"
+    >
+      <div class="bg-drone-surface border border-drone-border rounded-lg p-5 max-w-sm w-full text-center">
+        <div class="text-2xl mb-2">⚠️</div>
+        <p class="text-sm font-bold text-drone-danger mb-1">PLAN WILL BE ERASED FROM DEVICE PERMANENTLY</p>
+        <p class="text-xs text-drone-muted mb-4">Mission, fence, and rally points will be deleted from the vehicle.</p>
+        <div class="flex gap-2">
+          <button
+            class="flex-1 py-2 rounded-lg text-sm font-bold bg-red-600 text-white disabled:opacity-60"
+            :disabled="plan.isErasing.value"
+            @click="plan.eraseFromVehicle()"
+          >{{ plan.isErasing.value ? 'Erasing...' : 'ERASE' }}</button>
+          <button
+            class="flex-1 py-2 rounded-lg text-sm font-bold bg-blue-600 text-white"
+            :disabled="plan.isErasing.value"
+            @click="plan.showEraseConfirm.value = false"
+          >CANCEL</button>
+        </div>
+      </div>
     </div>
   </div>
 </template>

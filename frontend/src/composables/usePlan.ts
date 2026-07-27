@@ -135,30 +135,64 @@ async function uploadAll() {
 async function downloadAll() {
   isDownloading.value = true
   try {
-    const m = await api.get('/api/mission')
-    waypoints.value = parseMissionItems(m.items || [])
+    // Fetch the three mission types concurrently — the backend filters replies by
+    // mission_type so they don't cross-wire on the shared MAVLink link.
+    const [m, f, r] = await Promise.allSettled([
+      api.get('/api/mission'),
+      api.get('/api/fence'),
+      api.get('/api/rally'),
+    ])
+    if (m.status === 'fulfilled') waypoints.value = parseMissionItems(m.value.items || [])
+    if (f.status === 'fulfilled') fenceZones.value = parseFenceItems(f.value.items || [])
+    if (r.status === 'fulfilled') {
+      rallyPoints.value = (r.value.items || []).map((it: any) => ({ lat: it.lat, lng: it.lng, alt: it.alt }))
+    }
 
-    const f = await api.get('/api/fence')
-    fenceZones.value = parseFenceItems(f.items || [])
-
-    // Rally endpoint may not exist yet (built in Phase 3) — ignore if missing.
-    try {
-      const r = await api.get('/api/rally')
-      rallyPoints.value = (r.items || []).map((it: any) => ({ lat: it.lat, lng: it.lng, alt: it.alt }))
-    } catch { /* no rally endpoint yet */ }
-
-    toast.success('Downloaded plan from vehicle')
-  } catch (e: any) {
-    toast.error(`Download failed: ${e.message}`)
+    const failed = [m, f, r].filter(x => x.status === 'rejected').length
+    if (failed) toast.warning(`Downloaded plan (${failed} type(s) failed)`)
+    else toast.success('Downloaded plan from vehicle')
   } finally {
     isDownloading.value = false
   }
 }
 
+function clearAll() {
+  waypoints.value = []
+  fenceZones.value = []
+  rallyPoints.value = []
+}
+
+// ---- Erase from vehicle (permanent) ---------------------------------------
+
+const showEraseConfirm = ref(false)
+const isErasing = ref(false)
+
+async function eraseFromVehicle() {
+  isErasing.value = true
+  const failed: string[] = []
+  // Sequential: the clear paths don't filter by mission_type, so avoid concurrent ACKs.
+  for (const [name, path] of [
+    ['mission', '/api/mission'],
+    ['fence', '/api/fence'],
+    ['rally', '/api/rally'],
+  ] as const) {
+    try {
+      await api.del(path)
+    } catch {
+      failed.push(name)
+    }
+  }
+  clearAll() // wipe the local view so it matches the now-empty vehicle
+  showEraseConfirm.value = false
+  isErasing.value = false
+  if (failed.length) toast.error(`Erase failed for: ${failed.join(', ')}`)
+  else toast.success('Plan erased from vehicle')
+}
+
 export function usePlan() {
   return {
     waypoints, fenceZones, rallyPoints,
-    isUploading, isDownloading,
-    uploadAll, downloadAll,
+    isUploading, isDownloading, isErasing, showEraseConfirm,
+    uploadAll, downloadAll, clearAll, eraseFromVehicle,
   }
 }

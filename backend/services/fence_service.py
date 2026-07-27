@@ -101,7 +101,11 @@ class FenceService:
                     mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
                 )
 
-            count_msg = await sub.request_until(send_list, ("MISSION_COUNT",))
+            # Filter by mission_type so concurrent mission/rally downloads on the shared
+            # link don't cross-wire into this fence transfer.
+            is_fence = lambda m: m.mission_type == mavutil.mavlink.MAV_MISSION_TYPE_FENCE  # noqa: E731
+
+            count_msg = await sub.request_until(send_list, ("MISSION_COUNT",), match=is_fence)
             if count_msg is None:
                 raise TimeoutError("No MISSION_COUNT for fence")
 
@@ -114,7 +118,7 @@ class FenceService:
                         conn.target_system, conn.target_component,
                         s, mavutil.mavlink.MAV_MISSION_TYPE_FENCE,
                     )
-                item_msg = await sub.request_until(send_req, ("MISSION_ITEM_INT",), match_seq=seq)
+                item_msg = await sub.request_until(send_req, ("MISSION_ITEM_INT",), match_seq=seq, match=is_fence)
                 if item_msg is None:
                     raise TimeoutError(f"No fence item for seq {seq}")
 

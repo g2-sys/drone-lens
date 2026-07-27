@@ -78,7 +78,11 @@ class MissionService:
                     mavutil.mavlink.MAV_MISSION_TYPE_MISSION,
                 )
 
-            count_msg = await sub.request_until(send_list, ("MISSION_COUNT",))
+            # Filter by mission_type so concurrent fence/rally downloads on the shared
+            # link don't cross-wire into this mission transfer.
+            is_mission = lambda m: m.mission_type == mavutil.mavlink.MAV_MISSION_TYPE_MISSION  # noqa: E731
+
+            count_msg = await sub.request_until(send_list, ("MISSION_COUNT",), match=is_mission)
             if count_msg is None:
                 raise TimeoutError("No MISSION_COUNT received")
 
@@ -101,7 +105,7 @@ class MissionService:
                     )
 
                 item_msg = await sub.request_until(
-                    send_req, ("MISSION_ITEM_INT",), match_seq=seq,
+                    send_req, ("MISSION_ITEM_INT",), match_seq=seq, match=is_mission,
                 )
                 if item_msg is None:
                     raise TimeoutError(f"No MISSION_ITEM_INT for seq {seq}")

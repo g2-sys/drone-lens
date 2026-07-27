@@ -9,7 +9,7 @@ const props = defineProps<{ map: L.Map; active: boolean }>()
 
 const api = useApi()
 const telemetry = useTelemetry()
-const { waypoints } = usePlan()
+const { waypoints, clearAll, showEraseConfirm } = usePlan()
 
 // Home slot (ArduPilot mission item 0) is GPS-managed; this toggle only surfaces it read-only.
 const showHome = ref(localStorage.getItem('plan_show_home') === 'true')
@@ -332,6 +332,14 @@ onUnmounted(() => {
         class="py-2 px-3 rounded-lg text-xs font-bold text-drone-danger border border-drone-danger/30"
         @click="clearWaypoints"
       >Clear</button>
+      <button
+        class="py-2 px-3 rounded-lg text-xs font-bold bg-drone-danger/20 text-drone-danger border border-drone-danger/50"
+        @click="clearAll"
+      >Clear All</button>
+      <button
+        class="py-2 px-3 rounded-lg text-xs font-bold bg-drone-danger text-white"
+        @click="showEraseConfirm = true"
+      >ERASE PLAN</button>
     </div>
   </template>
 </template>

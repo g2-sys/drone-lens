@@ -42,10 +42,12 @@ class Subscription:
         except TimeoutError:
             return None
 
-    async def await_type(self, types: tuple[str, ...], timeout: float):
-        """Return the next queued message whose type is in `types`, else None.
+    async def await_type(self, types: tuple[str, ...], timeout: float, match=None):
+        """Return the next queued message whose type is in `types` (and passes `match`), else None.
 
-        Drains and discards other subscribed types that arrive first, until the deadline.
+        Drains and discards non-matching subscribed messages until the deadline. `match` is
+        applied inside the drain loop so a wrong message (e.g. wrong mission_type when several
+        downloads run concurrently on the shared link) is never returned.
         """
         deadline = time.time() + timeout
         while True:
@@ -55,26 +57,31 @@ class Subscription:
             msg = await self.get(remaining)
             if msg is None:
                 return None
-            if msg.get_type() in types:
+            if msg.get_type() in types and (match is None or match(msg)):
                 return msg
 
     async def request_until(
         self, send, types: tuple[str, ...],
-        match_seq: int | None = None,
+        match_seq: int | None = None, match=None,
         timeout: float = DEFAULT_PROTOCOL_TIMEOUT, retransmit: float = 0.25,
     ):
         """Send a request and wait for a matching reply, retransmitting on silence.
 
         Request/response mission-protocol flows (download) are GCS-driven and the vehicle
         sometimes ignores a single request, so re-send `send()` every `retransmit` seconds
-        until a message of `types` (and, if given, `seq == match_seq`) arrives or `timeout`.
+        until a message of `types` (matching `seq == match_seq` and `match(msg)`) arrives.
         """
+        def ok(m) -> bool:
+            if match_seq is not None and getattr(m, "seq", None) != match_seq:
+                return False
+            return match is None or match(m)
+
         deadline = time.time() + timeout
         while time.time() < deadline:
             send()
             window = min(retransmit, deadline - time.time())
-            msg = await self.await_type(types, window)
-            if msg is not None and (match_seq is None or getattr(msg, "seq", None) == match_seq):
+            msg = await self.await_type(types, window, ok)
+            if msg is not None:
                 return msg
         return None
 
