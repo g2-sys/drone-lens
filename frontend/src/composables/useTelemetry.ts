@@ -42,6 +42,7 @@ export interface TelemetryState {
   flightTime: number
   lastStatusText: string
   lastStatusSeverity: number
+  lastStatusSeq: number
 
   timestamp: number
 }
@@ -88,6 +89,7 @@ const state = reactive<TelemetryState>({
   flightTime: 0,
   lastStatusText: '',
   lastStatusSeverity: 0,
+  lastStatusSeq: 0,
 
   timestamp: 0,
 })
@@ -134,6 +136,7 @@ export function updateTelemetry(data: Record<string, any>) {
   state.flightTime = data.flight_time ?? 0
   state.lastStatusText = data.last_status_text ?? ''
   state.lastStatusSeverity = data.last_status_severity ?? 0
+  state.lastStatusSeq = data.last_status_seq ?? 0
 
   state.timestamp = data.timestamp ?? 0
 }

@@ -35,6 +35,7 @@ from api.routes_calibration import router as calibration_router, set_calibration
 from api.routes_logs import router as logs_router, set_log_service
 from api.routes_video import router as video_router, ws_router as video_ws_router, set_video_service
 from api.routes_gimbal import router as gimbal_router, set_gimbal_service
+from api.routes_messages import router as messages_router, set_messages_service
 
 logging.basicConfig(
     level=logging.INFO,
@@ -79,6 +80,7 @@ async def lifespan(app: FastAPI):
 
     # Start telemetry service
     telemetry_svc = TelemetryService(mav_manager)
+    set_messages_service(telemetry_svc)
     if mav_manager.is_connected:
         telemetry_svc.start()
 
@@ -178,6 +180,7 @@ def create_app() -> FastAPI:
     app.include_router(video_router)
     app.include_router(video_ws_router)
     app.include_router(gimbal_router)
+    app.include_router(messages_router)
 
     # Serve built frontend (if it exists)
     frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"

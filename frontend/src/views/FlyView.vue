@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useTelemetry } from '@/composables/useTelemetry'
 import { useApi } from '@/composables/useApi'
 import { useToast } from '@/composables/useToast'
@@ -8,6 +8,7 @@ import AttitudeIndicator from '@/components/hud/AttitudeIndicator.vue'
 import CompassRing from '@/components/hud/CompassRing.vue'
 import TelemetryStrip from '@/components/hud/TelemetryStrip.vue'
 import ModeSelector from '@/components/controls/ModeSelector.vue'
+import MessagesPanel from '@/components/controls/MessagesPanel.vue'
 import VideoPanel from '@/components/video/VideoPanel.vue'
 import GimbalJoystick from '@/components/video/GimbalJoystick.vue'
 
@@ -16,6 +17,27 @@ const api = useApi()
 const toast = useToast()
 const showArmConfirm = ref(false)
 const showHud = ref(true)
+
+// ArduPilot messages panel + unread badge. Baseline the "seen" counter to the
+// first non-zero seq so an existing backlog isn't shown as a huge unread count.
+const showMessages = ref(false)
+const lastSeenSeq = ref(0)
+const seqBaselined = ref(false)
+watch(
+  () => telemetry.lastStatusSeq,
+  (seq) => {
+    if (!seqBaselined.value && seq > 0) {
+      lastSeenSeq.value = seq
+      seqBaselined.value = true
+    }
+  },
+  { immediate: true },
+)
+const unread = computed(() => Math.max(0, telemetry.lastStatusSeq - lastSeenSeq.value))
+function openMessages() {
+  showMessages.value = true
+  lastSeenSeq.value = telemetry.lastStatusSeq
+}
 
 // Which view fills the screen. The other shrinks into the lower-left squircle
 // preview. The video feed is always the default primary view on load.
@@ -29,7 +51,7 @@ const primaryView = ref<View>('video')
 function layerClass(view: View): string {
   const base = 'absolute overflow-hidden'
   if (primaryView.value === view) return `${base} inset-0`
-  return `${base} bottom-4 left-4 w-36 h-28 z-[1100] rounded-[1.75rem] border-2 border-white/30 shadow-2xl cursor-pointer active:scale-95 transition-transform`
+  return `${base} bottom-4 left-4 w-[216px] h-[168px] z-[1100] rounded-[1.75rem] border-2 border-white/30 shadow-2xl cursor-pointer active:scale-95 transition-transform`
 }
 
 function formatTime(seconds: number): string {
@@ -175,7 +197,7 @@ async function handleLand() {
            Rendered once (never v-if'd on primaryView) so its /ws/gimbal socket
            stays connected and it floats over whichever view is primary. Sized to
            its content so it only captures touches within its own footprint. -->
-      <div class="absolute bottom-4 right-4 z-[1200] bg-drone-bg/70 backdrop-blur-sm rounded-2xl border border-drone-border/50 shadow-xl">
+      <div class="absolute bottom-4 right-4 z-[1200] scale-150 origin-bottom-right bg-drone-bg/70 backdrop-blur-sm rounded-2xl border border-drone-border/50 shadow-xl">
         <GimbalJoystick compact />
       </div>
     </div>
@@ -201,6 +223,20 @@ async function handleLand() {
       <!-- Mode selector -->
       <ModeSelector />
 
+      <!-- Messages -->
+      <button
+        class="relative py-2 px-3 rounded-lg text-sm font-bold bg-drone-surface border border-drone-border text-drone-text"
+        @click="openMessages"
+      >
+        MSG
+        <span
+          v-if="unread > 0"
+          class="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-drone-danger text-white text-[10px] font-bold flex items-center justify-center"
+        >
+          {{ unread > 99 ? '99+' : unread }}
+        </span>
+      </button>
+
       <!-- Spacer -->
       <div class="flex-1" />
 
@@ -220,6 +256,9 @@ async function handleLand() {
         LAND
       </button>
     </div>
+
+    <!-- Live ArduPilot messages panel -->
+    <MessagesPanel :open="showMessages" @close="showMessages = false" />
 
     <!-- Arm confirmation dialog -->
     <Teleport to="body">

@@ -70,6 +70,10 @@ class VehicleState:
     # Status text (latest)
     last_status_text: str = ""
     last_status_severity: int = 0
+    # Monotonic counter of STATUSTEXT messages seen — lets the client detect new
+    # messages (unread badge / live refresh). Full history lives in
+    # TelemetryService.status_log, served via GET /api/messages.
+    last_status_seq: int = 0
 
     def to_dict(self) -> dict:
         """Serialize to dict for WebSocket push."""

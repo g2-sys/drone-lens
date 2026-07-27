@@ -5,12 +5,13 @@ from __future__ import annotations
 import logging
 import math
 import time
+from collections import deque
 
 from pymavlink import mavutil
 
 from core.mavlink_manager import MAVLinkManager
 from core.vehicle_state import VehicleState, get_vehicle_state
-from utils.mavlink_enums import COPTER_MODES, GPS_FIX_TYPES, VEHICLE_TYPES
+from utils.mavlink_enums import COPTER_MODES, GPS_FIX_TYPES, SEVERITY_NAMES, VEHICLE_TYPES
 
 logger = logging.getLogger("dronelens.telemetry")
 
@@ -22,6 +23,11 @@ class TelemetryService:
         self.mav = mav_manager
         self.state = get_vehicle_state()
         self._arm_time: float | None = None
+        # Rolling STATUSTEXT history for the Messages panel. Kept here (not on
+        # VehicleState) because VehicleState.to_dict() broadcasts every field at
+        # 10 Hz — only the scalar last_status_seq goes into the broadcast.
+        self.status_log: deque[dict] = deque(maxlen=200)
+        self._status_seq = 0
 
     def start(self) -> None:
         """Register all telemetry message handlers."""
@@ -131,8 +137,23 @@ class TelemetryService:
 
     def _handle_statustext(self, msg) -> None:
         s = self.state
+        self._status_seq += 1
+        self.status_log.append(
+            {
+                "seq": self._status_seq,
+                "time": time.time(),
+                "severity": msg.severity,
+                "severity_name": SEVERITY_NAMES.get(msg.severity, "UNKNOWN"),
+                "text": msg.text,
+            }
+        )
         s.last_status_text = msg.text
         s.last_status_severity = msg.severity
+        s.last_status_seq = self._status_seq
+
+    def get_status_log(self, since: int = 0) -> list[dict]:
+        """Return buffered STATUSTEXT entries with seq > `since` (newest last)."""
+        return [m for m in list(self.status_log) if m["seq"] > since]
 
     def _handle_home_position(self, msg) -> None:
         s = self.state
