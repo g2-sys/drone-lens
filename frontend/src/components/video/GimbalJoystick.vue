@@ -125,27 +125,18 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- Compact corner cluster: angle readout, mini stick, zoom, center, look-down -->
-  <div v-if="props.compact" class="flex flex-col items-center gap-2 p-2 select-none w-[132px]">
-    <!-- Header: label + connection dot -->
-    <div class="flex items-center gap-1.5 self-stretch justify-between px-0.5">
-      <span class="text-[10px] text-drone-muted font-bold">GIMBAL</span>
-      <span
-        class="w-2 h-2 rounded-full"
-        :class="connected ? 'bg-drone-success' : 'bg-drone-danger'"
-      />
-    </div>
-
+  <!-- Compact corner cluster: angle readout + connection, mini stick, zoom, center, look-down -->
+  <div v-if="props.compact" class="flex flex-col items-center gap-1.5 p-1.5 select-none w-[110px]">
     <!-- Angle indicator (pitch up/down, yaw left/right; center = 0,0) -->
-    <div class="self-stretch flex items-center justify-between px-1.5 py-0.5 rounded bg-drone-surface/60 border border-drone-border/40 font-mono text-[10px] leading-none text-drone-text">
-      <span class="flex items-center gap-1" title="Pitch (up/down)">
+    <div class="self-stretch flex items-center justify-between px-1 py-0.5 rounded bg-drone-surface/60 border border-drone-border/40 font-mono text-[10px] leading-none text-drone-text">
+      <span class="flex items-center gap-0.5" title="Pitch (up/down)">
         <!-- Up/down double arrow -->
         <svg class="w-3 h-3 text-drone-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4" />
         </svg>
         {{ pitchLabel }}
       </span>
-      <span class="flex items-center gap-1" title="Yaw (left/right)">
+      <span class="flex items-center gap-0.5" title="Yaw (left/right)">
         <!-- Left/right double arrow -->
         <svg class="w-3 h-3 text-drone-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4" />
@@ -154,7 +145,14 @@ onUnmounted(() => {
       </span>
     </div>
 
-    <!-- Mini stick -->
+    <!-- Connection status (under the angle display) -->
+    <span
+      class="w-2 h-2 rounded-full shrink-0"
+      :class="connected ? 'bg-drone-success' : 'bg-drone-danger'"
+      :title="connected ? 'Gimbal connected' : 'Gimbal disconnected'"
+    />
+
+    <!-- Mini stick (unchanged size) -->
     <div
       ref="stickZone"
       class="relative w-[90px] h-[90px] bg-drone-surface/50 rounded-full border border-drone-border/50"
@@ -163,17 +161,17 @@ onUnmounted(() => {
       <div class="absolute inset-0 flex items-center justify-center pointer-events-none"><div class="h-full w-px bg-drone-border/30" /></div>
     </div>
 
-    <!-- Zoom row -->
-    <div class="flex gap-2 self-stretch">
+    <!-- Zoom row (compact) -->
+    <div class="flex gap-1 self-stretch">
       <button
-        class="flex-1 py-1.5 rounded-lg text-base font-bold bg-drone-surface border border-drone-border text-drone-text leading-none"
+        class="flex-1 py-1 rounded-md text-sm font-bold bg-drone-surface border border-drone-border text-drone-text leading-none"
         @mousedown="startZoom(1)" @mouseup="stopZoom" @mouseleave="stopZoom"
         @touchstart.prevent="startZoom(1)" @touchend.prevent="stopZoom"
       >
         +
       </button>
       <button
-        class="flex-1 py-1.5 rounded-lg text-base font-bold bg-drone-surface border border-drone-border text-drone-text leading-none"
+        class="flex-1 py-1 rounded-md text-sm font-bold bg-drone-surface border border-drone-border text-drone-text leading-none"
         @mousedown="startZoom(-1)" @mouseup="stopZoom" @mouseleave="stopZoom"
         @touchstart.prevent="startZoom(-1)" @touchend.prevent="stopZoom"
       >
@@ -181,23 +179,23 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <!-- Action row: center (house) + look-down (arrow down) -->
-    <div class="flex gap-2 self-stretch">
+    <!-- Action row (compact): center (house) + look-down (arrow down) -->
+    <div class="flex gap-1 self-stretch">
       <button
-        class="flex-1 py-1.5 rounded-lg bg-drone-surface border border-drone-border text-drone-text flex items-center justify-center"
+        class="flex-1 py-1 rounded-md bg-drone-surface border border-drone-border text-drone-text flex items-center justify-center"
         title="Center"
         @click="center"
       >
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+        <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
           <path d="M12 3L2 12h3v8h6v-6h2v6h6v-8h3L12 3z" />
         </svg>
       </button>
       <button
-        class="flex-1 py-1.5 rounded-lg bg-drone-surface border border-drone-border text-drone-text flex items-center justify-center"
+        class="flex-1 py-1 rounded-md bg-drone-surface border border-drone-border text-drone-text flex items-center justify-center"
         title="Look down (nadir)"
         @click="lookDown"
       >
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 5v14M5 12l7 7 7-7" />
         </svg>
       </button>
