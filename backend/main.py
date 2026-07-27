@@ -127,6 +127,8 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(mav_manager.start()))
     tasks.append(asyncio.create_task(telemetry_broadcast_loop()))
     tasks.append(asyncio.create_task(joystick_svc.start_override_loop()))
+    if config.gimbal.enabled:
+        await gimbal_svc.start()
 
     logger.info("DroneLens backend started on %s:%d", config.server.host, config.server.port)
 
@@ -134,6 +136,7 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     await joystick_svc.stop()
+    await gimbal_svc.stop()
     for task in tasks:
         task.cancel()
     if mav_manager.is_connected:

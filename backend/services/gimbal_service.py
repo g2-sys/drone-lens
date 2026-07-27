@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import socket
+import struct
 
 from core.config import GimbalConfig
 
@@ -60,7 +62,20 @@ class GimbalService:
     def __init__(self, config: GimbalConfig):
         self.config = config
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        # Bounded so the executor-thread recvfrom returns periodically and the
+        # receive loop stays cancellable. Also bounds send.
+        self._sock.settimeout(1.0)
         self._endpoint = (config.ip, config.port)
+
+        # Latest gimbal attitude in degrees relative to center = (0, 0), parsed
+        # from SIYI 0x0D frames. None until the first valid frame arrives.
+        self._latest_attitude: dict[str, float] | None = None
+        self._running = False
+        self._recv_task: asyncio.Task | None = None
+        self._poll_task: asyncio.Task | None = None
+        # Diagnostics: count parsed attitude frames; log the first RX/parse once.
+        self._frames_seen = 0
+        self._logged_rx = False
 
     def _send(self, command: list[int]) -> bool:
         try:
@@ -96,3 +111,164 @@ class GimbalService:
     def take_photo(self) -> bool:
         data = [0x55, 0x66, 0x01, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x34, 0xce]
         return self._send(data)
+
+    # ------------------------------------------------------------------ #
+    # Absolute-angle control + attitude readback (SIYI 0x0E / 0x0D / 0x25)
+    # ------------------------------------------------------------------ #
+
+    # SIYI attitude-stream frequency codes (Hz -> code) for cmd 0x25.
+    _STREAM_FREQ = ((2, 1), (4, 2), (5, 3), (10, 4), (20, 5), (50, 6), (100, 7))
+
+    def _send_frame(self, cmd: int, data: list[int]) -> bool:
+        """Build and send a SIYI frame: 55 66 01 LEN(2) SEQ(2) CMD DATA CRC(2)."""
+        n = len(data)
+        frame = [0x55, 0x66, 0x01, n & 0xFF, (n >> 8) & 0xFF, 0x00, 0x00, cmd]
+        frame += data
+        crc = _calculate_crc16(frame)
+        frame.append(crc & 0xFF)
+        frame.append((crc >> 8) & 0xFF)
+        return self._send(frame)
+
+    def set_angle(self, yaw_deg: float, pitch_deg: float) -> bool:
+        """Set an absolute gimbal angle (SIYI cmd 0x0E). Units: degrees.
+
+        yaw is clamped to +/-135, pitch to -90..+25 (SIYI ZR30 limits); values
+        are transmitted as int16 in 0.1-degree units.
+        """
+        yaw = max(-135.0, min(135.0, yaw_deg))
+        pitch = max(-90.0, min(25.0, pitch_deg))
+        payload = struct.pack("<hh", int(round(yaw * 10)), int(round(pitch * 10)))
+        return self._send_frame(0x0E, list(payload))
+
+    def look_down(self) -> bool:
+        """Snap the gimbal straight down (nadir), keeping the current yaw."""
+        # _latest_attitude yaw is app-convention (positive-right); convert back
+        # to the gimbal's native sign for the set-angle command.
+        yaw = -self._latest_attitude["yaw"] if self._latest_attitude else 0.0
+        return self.set_angle(yaw, -90.0)
+
+    def get_attitude(self) -> dict | None:
+        """Latest {yaw, pitch, roll} in degrees, or None if not yet received."""
+        return dict(self._latest_attitude) if self._latest_attitude else None
+
+    @property
+    def frames_seen(self) -> int:
+        """Number of attitude frames parsed since start (diagnostics)."""
+        return self._frames_seen
+
+    def _request_attitude_stream(self) -> None:
+        """Ask the gimbal to auto-send attitude (cmd 0x25) near config.rate_hz."""
+        rate = self.config.rate_hz or 10
+        code = 4  # default 10 Hz
+        for hz, c in self._STREAM_FREQ:
+            if hz <= rate:
+                code = c
+        self._send_frame(0x25, [0x01, code])
+
+    async def start(self) -> None:
+        """Begin receiving SIYI frames and polling the gimbal for attitude."""
+        if self._running:
+            return
+        self._running = True
+        # Also request the auto-stream (harmless if unsupported); the poll loop
+        # below is the reliable path.
+        try:
+            self._request_attitude_stream()
+        except Exception:
+            logger.exception("Failed to request gimbal attitude stream")
+        self._recv_task = asyncio.create_task(self._receive_loop())
+        self._poll_task = asyncio.create_task(self._poll_loop())
+        logger.info(
+            "Gimbal service started: polling %s:%d for attitude at %d Hz",
+            self.config.ip, self.config.port, self.config.rate_hz or 10,
+        )
+
+    async def stop(self) -> None:
+        self._running = False
+        for task in (self._recv_task, self._poll_task):
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        self._recv_task = None
+        self._poll_task = None
+
+    async def _poll_loop(self) -> None:
+        """Actively request gimbal attitude (cmd 0x0D) at ~config.rate_hz.
+
+        SIYI replies to each request with a 0x0D attitude frame, parsed by the
+        receive loop. This is more reliable than depending on the auto-stream.
+        """
+        interval = 1.0 / max(1, self.config.rate_hz or 10)
+        while self._running:
+            try:
+                self._send_frame(0x0D, [])
+            except Exception:
+                logger.exception("Gimbal attitude poll failed")
+            await asyncio.sleep(interval)
+
+    async def _receive_loop(self) -> None:
+        """Drain inbound SIYI datagrams and parse attitude frames."""
+        loop = asyncio.get_event_loop()
+        while self._running:
+            try:
+                data = await loop.run_in_executor(None, self._recv_once)
+                if data:
+                    if not self._logged_rx:
+                        self._logged_rx = True
+                        logger.info(
+                            "Gimbal: first UDP RX (%d bytes): %s", len(data), data.hex()
+                        )
+                    self._parse_frame(data)
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                logger.exception("Error in gimbal receive loop")
+                await asyncio.sleep(0.2)
+
+    def _recv_once(self) -> bytes | None:
+        try:
+            data, _ = self._sock.recvfrom(1024)
+            return data
+        except (socket.timeout, OSError):
+            return None
+
+    def _parse_frame(self, data: bytes) -> None:
+        """Validate a SIYI frame and, if it is attitude (0x0D), store it.
+
+        Tolerant of malformed/partial datagrams — silently ignores anything that
+        does not checksum as a complete frame.
+        """
+        if len(data) < 10 or data[0] != 0x55 or data[1] != 0x66:
+            logger.debug("Gimbal: dropped non-SIYI datagram: %s", data.hex())
+            return
+        length = data[3] | (data[4] << 8)
+        end = 8 + length
+        if len(data) < end + 2:
+            logger.debug("Gimbal: dropped truncated frame: %s", data.hex())
+            return
+        crc = _calculate_crc16(list(data[:end]))
+        if crc != (data[end] | (data[end + 1] << 8)):
+            logger.debug("Gimbal: dropped bad-CRC frame: %s", data.hex())
+            return
+        cmd = data[7]
+        payload = data[8:end]
+        if cmd == 0x0D and len(payload) >= 6:
+            yaw, pitch, roll = struct.unpack("<hhh", payload[:6])
+            # SIYI reports yaw negative-to-the-right; flip so the app convention
+            # is positive-to-the-right.
+            self._latest_attitude = {
+                "yaw": -yaw / 10.0,
+                "pitch": pitch / 10.0,
+                "roll": roll / 10.0,
+            }
+            self._frames_seen += 1
+            if self._frames_seen == 1:
+                logger.info(
+                    "Gimbal attitude active: yaw=%.1f pitch=%.1f roll=%.1f",
+                    -yaw / 10.0, pitch / 10.0, roll / 10.0,
+                )
+        else:
+            logger.debug("Gimbal: frame cmd=0x%02x len=%d (not attitude)", cmd, len(payload))

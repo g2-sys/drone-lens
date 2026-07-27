@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from services.gimbal_service import GimbalService
 
@@ -20,6 +21,14 @@ def set_gimbal_service(service: GimbalService) -> None:
     _service = service
 
 
+@router.get("/api/gimbal/attitude")
+async def gimbal_attitude():
+    """Diagnostic: latest parsed gimbal attitude + how many frames were seen."""
+    if _service is None:
+        raise HTTPException(status_code=503, detail="Gimbal service not initialized")
+    return {"attitude": _service.get_attitude(), "frames_seen": _service.frames_seen}
+
+
 @router.websocket("/ws/gimbal")
 async def gimbal_ws(websocket: WebSocket):
     await websocket.accept()
@@ -28,6 +37,24 @@ async def gimbal_ws(websocket: WebSocket):
         await websocket.close()
         return
 
+    async def push_attitude() -> None:
+        """Stream the latest gimbal attitude to the client, on change."""
+        rate = max(1, _service.config.rate_hz or 10)
+        interval = 1.0 / rate
+        last: dict | None = None
+        try:
+            while True:
+                att = _service.get_attitude()
+                if att is not None and att != last:
+                    await websocket.send_json(
+                        {"type": "attitude", "yaw": att["yaw"], "pitch": att["pitch"]}
+                    )
+                    last = att
+                await asyncio.sleep(interval)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+
+    push_task = asyncio.create_task(push_attitude())
     try:
         while True:
             message = await websocket.receive_json()
@@ -43,6 +70,9 @@ async def gimbal_ws(websocket: WebSocket):
             elif action == "center":
                 _service.center()
                 await websocket.send_json({"type": "status", "detail": "centered"})
+            elif action == "look_down":
+                _service.look_down()
+                await websocket.send_json({"type": "status", "detail": "look_down"})
             elif action == "photo":
                 _service.take_photo()
                 await websocket.send_json({"type": "status", "detail": "photo_taken"})
@@ -54,3 +84,5 @@ async def gimbal_ws(websocket: WebSocket):
             _service.move(0, 0)
         except Exception:
             pass
+    finally:
+        push_task.cancel()

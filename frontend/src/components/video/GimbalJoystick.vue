@@ -1,10 +1,30 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import nipplejs from 'nipplejs'
+
+const props = withDefaults(defineProps<{
+  // Compact layout for the lower-right corner of the Fly view: a smaller stick,
+  // zoom +/-, center + look-down, and a live angle readout.
+  compact?: boolean
+}>(), {
+  compact: false,
+})
 
 const stickZone = ref<HTMLElement | null>(null)
 const connected = ref(false)
 const axes = ref({ yaw: 0, pitch: 0 })
+
+// Latest gimbal attitude (deg) relative to center = (0,0), pushed by the backend
+// over /ws/gimbal. Null until the first attitude frame arrives (shows "--").
+const attitude = ref<{ yaw: number; pitch: number } | null>(null)
+
+function angleLabel(v: number | undefined): string {
+  if (v === undefined) return '--'
+  const r = Math.round(v)
+  return `${r >= 0 ? '+' : ''}${r}°`
+}
+const pitchLabel = computed(() => angleLabel(attitude.value?.pitch))
+const yawLabel = computed(() => angleLabel(attitude.value?.yaw))
 
 let joystick: ReturnType<typeof nipplejs.create> | null = null
 let ws: WebSocket | null = null
@@ -19,6 +39,16 @@ function connectWS() {
   ws.onopen = () => { connected.value = true }
   ws.onclose = () => { connected.value = false }
   ws.onerror = () => { connected.value = false }
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data)
+      if (msg.type === 'attitude') {
+        attitude.value = { yaw: msg.yaw, pitch: msg.pitch }
+      }
+    } catch {
+      // ignore malformed frames
+    }
+  }
 }
 
 function send(action: string, data: Record<string, number> = {}) {
@@ -38,7 +68,7 @@ function initJoystick() {
     mode: 'static',
     position: { left: '50%', top: '50%' },
     color: '#22d3ee',
-    size: 120,
+    size: props.compact ? 90 : 120,
     restOpacity: 0.7,
   })
   joystick.on('move', (_evt: any, data: any) => {
@@ -71,6 +101,11 @@ function center() {
   send('center')
 }
 
+// Snap the gimbal to straight down (nadir). Backend support lands in Stage 3.
+function lookDown() {
+  send('look_down')
+}
+
 function photo() {
   send('photo')
 }
@@ -90,7 +125,87 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex items-center gap-4 px-4 py-3 select-none">
+  <!-- Compact corner cluster: angle readout, mini stick, zoom, center, look-down -->
+  <div v-if="props.compact" class="flex flex-col items-center gap-2 p-2 select-none w-[132px]">
+    <!-- Header: label + connection dot -->
+    <div class="flex items-center gap-1.5 self-stretch justify-between px-0.5">
+      <span class="text-[10px] text-drone-muted font-bold">GIMBAL</span>
+      <span
+        class="w-2 h-2 rounded-full"
+        :class="connected ? 'bg-drone-success' : 'bg-drone-danger'"
+      />
+    </div>
+
+    <!-- Angle indicator (pitch up/down, yaw left/right; center = 0,0) -->
+    <div class="self-stretch flex items-center justify-between px-1.5 py-0.5 rounded bg-drone-surface/60 border border-drone-border/40 font-mono text-[10px] leading-none text-drone-text">
+      <span class="flex items-center gap-1" title="Pitch (up/down)">
+        <!-- Up/down double arrow -->
+        <svg class="w-3 h-3 text-drone-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4" />
+        </svg>
+        {{ pitchLabel }}
+      </span>
+      <span class="flex items-center gap-1" title="Yaw (left/right)">
+        <!-- Left/right double arrow -->
+        <svg class="w-3 h-3 text-drone-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4" />
+        </svg>
+        {{ yawLabel }}
+      </span>
+    </div>
+
+    <!-- Mini stick -->
+    <div
+      ref="stickZone"
+      class="relative w-[90px] h-[90px] bg-drone-surface/50 rounded-full border border-drone-border/50"
+    >
+      <div class="absolute inset-0 flex items-center justify-center pointer-events-none"><div class="w-full h-px bg-drone-border/30" /></div>
+      <div class="absolute inset-0 flex items-center justify-center pointer-events-none"><div class="h-full w-px bg-drone-border/30" /></div>
+    </div>
+
+    <!-- Zoom row -->
+    <div class="flex gap-2 self-stretch">
+      <button
+        class="flex-1 py-1.5 rounded-lg text-base font-bold bg-drone-surface border border-drone-border text-drone-text leading-none"
+        @mousedown="startZoom(1)" @mouseup="stopZoom" @mouseleave="stopZoom"
+        @touchstart.prevent="startZoom(1)" @touchend.prevent="stopZoom"
+      >
+        +
+      </button>
+      <button
+        class="flex-1 py-1.5 rounded-lg text-base font-bold bg-drone-surface border border-drone-border text-drone-text leading-none"
+        @mousedown="startZoom(-1)" @mouseup="stopZoom" @mouseleave="stopZoom"
+        @touchstart.prevent="startZoom(-1)" @touchend.prevent="stopZoom"
+      >
+        −
+      </button>
+    </div>
+
+    <!-- Action row: center (house) + look-down (arrow down) -->
+    <div class="flex gap-2 self-stretch">
+      <button
+        class="flex-1 py-1.5 rounded-lg bg-drone-surface border border-drone-border text-drone-text flex items-center justify-center"
+        title="Center"
+        @click="center"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+          <path d="M12 3L2 12h3v8h6v-6h2v6h6v-8h3L12 3z" />
+        </svg>
+      </button>
+      <button
+        class="flex-1 py-1.5 rounded-lg bg-drone-surface border border-drone-border text-drone-text flex items-center justify-center"
+        title="Look down (nadir)"
+        @click="lookDown"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 5v14M5 12l7 7 7-7" />
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Full variant -->
+  <div v-else class="flex items-center gap-4 px-4 py-3 select-none">
     <!-- Gimbal stick -->
     <div class="flex flex-col items-center">
       <span class="text-[10px] text-drone-muted mb-1 font-bold">GIMBAL</span>

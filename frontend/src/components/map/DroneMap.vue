@@ -5,6 +5,14 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
 const telemetry = useTelemetry()
+const props = withDefaults(defineProps<{
+  // Whether to show the +/- zoom control and recenter button. Hidden while the
+  // map is a small corner preview so they don't cover the squircle.
+  showZoom?: boolean
+}>(), {
+  showZoom: true,
+})
+
 const mapContainer = ref<HTMLElement | null>(null)
 
 let map: L.Map | null = null
@@ -14,6 +22,8 @@ let trailLine: L.Polyline | null = null
 let trailPoints: L.LatLng[] = []
 let userHasPanned = false
 let panTimeout: ReturnType<typeof setTimeout> | null = null
+let zoomControl: L.Control.Zoom | null = null
+let resizeObserver: ResizeObserver | null = null
 
 const MAX_TRAIL_POINTS = 500
 
@@ -74,8 +84,10 @@ function initMap() {
     maxZoom: 19,
   }).addTo(map)
 
-  // Add zoom control to bottom-right (better for mobile)
-  L.control.zoom({ position: 'bottomright' }).addTo(map)
+  // Zoom control — top-right, leaving the bottom-right free for the Fly-page
+  // gimbal overlay. Only shown when the map is the full-screen primary view.
+  zoomControl = L.control.zoom({ position: 'topright' })
+  if (props.showZoom) zoomControl.addTo(map)
 
   // Track when user manually pans the map
   map.on('dragstart', () => {
@@ -166,12 +178,31 @@ watch(
   () => updateHomePosition(),
 )
 
+// Show/hide the zoom control as the map moves between primary and preview.
+watch(
+  () => props.showZoom,
+  (show) => {
+    if (!map || !zoomControl) return
+    if (show) zoomControl.addTo(map)
+    else zoomControl.remove()
+  },
+)
+
 onMounted(() => {
   initMap()
+
+  // Leaflet needs invalidateSize() whenever its container is resized, e.g. when
+  // the map is swapped between the full-screen view and the corner preview.
+  if (mapContainer.value) {
+    resizeObserver = new ResizeObserver(() => map?.invalidateSize())
+    resizeObserver.observe(mapContainer.value)
+  }
 })
 
 onUnmounted(() => {
   if (panTimeout) clearTimeout(panTimeout)
+  resizeObserver?.disconnect()
+  resizeObserver = null
   map?.remove()
   map = null
 })
@@ -180,13 +211,13 @@ defineExpose({ recenterMap })
 </script>
 
 <template>
-  <div class="relative w-full h-full">
+  <div class="drone-map relative w-full h-full">
     <div ref="mapContainer" class="w-full h-full" />
 
-    <!-- Recenter button -->
+    <!-- Recenter button (left of the zoom control; hidden while a preview) -->
     <button
-      v-if="userHasPanned"
-      class="absolute top-3 right-3 z-[1000] bg-drone-surface/90 border border-drone-border rounded-lg p-2 text-drone-accent shadow-lg"
+      v-if="userHasPanned && props.showZoom"
+      class="absolute top-3 right-14 z-[1000] bg-drone-surface/90 border border-drone-border rounded-lg p-2 text-drone-accent shadow-lg"
       @click="recenterMap"
     >
       <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -203,5 +234,12 @@ defineExpose({ recenterMap })
 .home-marker {
   background: none !important;
   border: none !important;
+}
+
+/* Zoom control lives top-right on the Fly page; nudge it below the HUD toggle
+   button that floats in the same corner. Scoped to this component so other
+   Leaflet maps are unaffected. */
+.drone-map .leaflet-top.leaflet-right {
+  margin-top: 2.75rem;
 }
 </style>
