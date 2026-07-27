@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core.config import init_config, get_config
 from core.mavlink_manager import init_mavlink_manager
@@ -41,6 +42,23 @@ logging.basicConfig(
     datefmt="%H:%M:%S",
 )
 logger = logging.getLogger("dronelens")
+
+
+class SPAStaticFiles(StaticFiles):
+    """Static files with SPA history fallback.
+
+    The frontend router uses HTML5 history mode (clean URLs like /plan), so a hard
+    reload requests that path from the server. Serve index.html for any unmatched,
+    non-API path so the Vue router can resolve the route client-side.
+    """
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code == 404 and not path.startswith("api"):
+                return await super().get_response("index.html", scope)
+            raise
 
 
 @asynccontextmanager
@@ -161,7 +179,7 @@ def create_app() -> FastAPI:
     # Serve built frontend (if it exists)
     frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"
     if frontend_dist.is_dir():
-        app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
+        app.mount("/", SPAStaticFiles(directory=str(frontend_dist), html=True), name="frontend")
 
     return app
 
