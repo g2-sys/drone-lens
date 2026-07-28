@@ -17,16 +17,6 @@ const router = createRouter({
       component: () => import('./views/PlanView.vue'),
     },
     {
-      path: '/params',
-      name: 'params',
-      component: () => import('./views/ParamsView.vue'),
-    },
-    {
-      path: '/calibration',
-      name: 'calibration',
-      component: () => import('./views/CalibrationView.vue'),
-    },
-    {
       path: '/logs',
       name: 'logs',
       component: () => import('./views/LogsView.vue'),
@@ -36,6 +26,9 @@ const router = createRouter({
       name: 'settings',
       component: () => import('./views/SettingsView.vue'),
     },
+    // Params + Calibration are now sub-tabs inside Settings; keep old paths as redirects.
+    { path: '/params', redirect: '/settings' },
+    { path: '/calibration', redirect: '/settings' },
   ],
 })
 

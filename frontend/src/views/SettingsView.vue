@@ -3,6 +3,8 @@ import { ref, onMounted } from 'vue'
 import { useTelemetry } from '@/composables/useTelemetry'
 import { useApi } from '@/composables/useApi'
 import { useToast } from '@/composables/useToast'
+import ParamsView from '@/views/ParamsView.vue'
+import CalibrationView from '@/views/CalibrationView.vue'
 
 const telemetry = useTelemetry()
 const api = useApi()
@@ -32,6 +34,8 @@ const videoUsb = ref('')
 
 const sections = [
   { id: 'connection', label: 'Connection' },
+  { id: 'params', label: 'Parameters' },
+  { id: 'calibration', label: 'Calibration' },
   { id: 'map', label: 'Map' },
   { id: 'display', label: 'Display' },
   { id: 'units', label: 'Units' },
@@ -123,7 +127,15 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto p-4 space-y-4">
+    <!-- Parameters + Calibration embed their full-height views (own scroll / WS) -->
+    <div v-if="activeSection === 'params'" class="flex-1 min-h-0">
+      <ParamsView />
+    </div>
+    <div v-else-if="activeSection === 'calibration'" class="flex-1 min-h-0">
+      <CalibrationView />
+    </div>
+
+    <div v-else class="flex-1 overflow-y-auto p-4 space-y-4">
       <!-- Connection -->
       <template v-if="activeSection === 'connection'">
         <div class="bg-drone-surface border border-drone-border rounded-lg p-4 space-y-3">

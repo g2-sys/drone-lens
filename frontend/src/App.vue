@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { updateTelemetry, useTelemetry } from '@/composables/useTelemetry'
@@ -8,7 +8,6 @@ import ToastContainer from '@/components/controls/ToastContainer.vue'
 const router = useRouter()
 const route = useRoute()
 const telemetry = useTelemetry()
-const showMoreMenu = ref(false)
 
 // Connect telemetry WebSocket
 const { connected: wsConnected, connect } = useWebSocket({
@@ -22,34 +21,20 @@ onMounted(() => {
   connect()
 })
 
-const mainTabs = [
+const tabs = [
   { name: 'fly', label: 'Fly', icon: 'fly' },
   { name: 'plan', label: 'Plan', icon: 'plan' },
-  { name: 'params', label: 'Params', icon: 'params' },
-]
-
-const moreTabs = [
-  { name: 'calibration', label: 'Calibration' },
-  { name: 'logs', label: 'Logs' },
-  { name: 'settings', label: 'Settings' },
+  { name: 'logs', label: 'Logs', icon: 'logs' },
+  { name: 'settings', label: 'Settings', icon: 'settings' },
 ]
 
 function navigateTo(name: string) {
   router.push({ name })
-  showMoreMenu.value = false
-}
-
-function toggleMore() {
-  showMoreMenu.value = !showMoreMenu.value
-}
-
-function closeMore() {
-  showMoreMenu.value = false
 }
 </script>
 
 <template>
-  <div class="h-full flex flex-col relative" @click="closeMore">
+  <div class="h-full flex flex-col relative">
     <!-- Toast notifications -->
     <ToastContainer />
 
@@ -98,53 +83,24 @@ function closeMore() {
     <!-- Bottom tab bar -->
     <nav class="flex items-center bg-drone-surface border-t border-drone-border shrink-0 relative">
       <button
-        v-for="tab in mainTabs"
+        v-for="tab in tabs"
         :key="tab.name"
         class="flex-1 flex flex-col items-center py-2 text-xs transition-colors"
         :class="route.name === tab.name ? 'text-drone-accent' : 'text-drone-muted'"
-        @click.stop="navigateTo(tab.name)"
+        @click="navigateTo(tab.name)"
       >
         <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <!-- Fly icon -->
-          <path v-if="tab.icon === 'fly'" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
-          <!-- Plan icon -->
-          <path v-if="tab.icon === 'plan'" d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z M12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" />
-          <!-- Params icon -->
-          <path v-if="tab.icon === 'params'" d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z" />
+          <!-- Fly icon (plane) -->
+          <path v-if="tab.icon === 'fly'" d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z" stroke-linejoin="round" />
+          <!-- Plan icon (pin) -->
+          <path v-else-if="tab.icon === 'plan'" d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z M12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" />
+          <!-- Logs icon (folder) -->
+          <path v-else-if="tab.icon === 'logs'" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+          <!-- Settings icon (gear) -->
+          <path v-else-if="tab.icon === 'settings'" d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z" />
         </svg>
         <span>{{ tab.label }}</span>
       </button>
-
-      <!-- More button -->
-      <button
-        class="flex-1 flex flex-col items-center py-2 text-xs transition-colors"
-        :class="moreTabs.some(t => t.name === route.name) ? 'text-drone-accent' : 'text-drone-muted'"
-        @click.stop="toggleMore"
-      >
-        <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="3" y1="6" x2="21" y2="6" />
-          <line x1="3" y1="12" x2="21" y2="12" />
-          <line x1="3" y1="18" x2="21" y2="18" />
-        </svg>
-        <span>More</span>
-      </button>
-
-      <!-- More dropdown -->
-      <div
-        v-if="showMoreMenu"
-        class="absolute bottom-full right-0 mb-1 mr-1 bg-drone-surface border border-drone-border rounded-lg shadow-xl overflow-hidden min-w-[160px] z-[2000]"
-        @click.stop
-      >
-        <button
-          v-for="tab in moreTabs"
-          :key="tab.name"
-          class="w-full text-left px-4 py-3 text-sm hover:bg-drone-border/50 transition-colors"
-          :class="route.name === tab.name ? 'text-drone-accent' : 'text-drone-text'"
-          @click="navigateTo(tab.name)"
-        >
-          {{ tab.label }}
-        </button>
-      </div>
     </nav>
   </div>
 </template>
