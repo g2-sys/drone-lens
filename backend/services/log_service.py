@@ -271,6 +271,14 @@ class LogService:
             return None
         return path
 
+    def delete_local_log(self, filename: str) -> bool:
+        """Delete a locally stored log by filename. Returns False if not found."""
+        path = self.get_local_log_path_by_name(filename)
+        if path is None:
+            return False
+        path.unlink()
+        return True
+
     async def parse_log_fields(self, log_id: int, fields: list[str]) -> dict[str, list]:
         """Parse specific fields from a log pulled from the FC (``log_XXXX.bin``)."""
         path = self.get_local_log_path(log_id)
@@ -326,7 +334,13 @@ class LogService:
             for field_key, (mt, fn) in field_map.items():
                 if msg_type == mt:
                     value = getattr(msg, fn, None)
-                    if value is not None:
+                    if value is None:
+                        continue
+                    try:
+                        # Non-numeric columns (e.g. string fields) aren't graphable;
+                        # skip the sample rather than aborting the whole parse.
                         result[field_key].append([timestamp, float(value)])
+                    except (TypeError, ValueError):
+                        continue
 
         return result

@@ -78,6 +78,14 @@ async def get_local_log_file(filename: str):
     return FileResponse(path, filename=path.name, media_type="application/octet-stream")
 
 
+@router.delete("/local/{filename}")
+async def delete_local_log(filename: str):
+    """Delete a locally stored log file by name."""
+    if not _svc().delete_local_log(filename):
+        raise HTTPException(status_code=404, detail=f"Log {filename} not found locally")
+    return {"status": "ok", "filename": filename}
+
+
 @router.post("/local/{filename}/parse")
 async def parse_local_log(filename: str, req: LogParseRequest):
     """Parse fields from any locally stored log by name, for instant graphing."""
