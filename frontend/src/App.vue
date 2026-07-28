@@ -3,11 +3,13 @@ import { onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { updateTelemetry, setLinkLatency, useTelemetry } from '@/composables/useTelemetry'
+import { useTheme } from '@/composables/useTheme'
 import ToastContainer from '@/components/controls/ToastContainer.vue'
 
 const router = useRouter()
 const route = useRoute()
 const telemetry = useTelemetry()
+const { theme, toggle: toggleTheme } = useTheme()
 
 // Connect telemetry WebSocket
 const { connected: wsConnected, connect, send } = useWebSocket({
@@ -77,6 +79,20 @@ function navigateTo(name: string) {
         <span class="text-drone-muted">
           {{ telemetry.satellites }}sat
         </span>
+        <!-- Light/dark toggle -->
+        <button
+          class="text-drone-muted hover:text-drone-text"
+          :aria-label="theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'"
+          @click="toggleTheme"
+        >
+          <svg v-if="theme === 'dark'" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+          <svg v-else class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+          </svg>
+        </button>
       </div>
     </header>
 

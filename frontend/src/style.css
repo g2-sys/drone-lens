@@ -2,6 +2,33 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Theme palettes — space-separated RGB channels consumed by the drone-* tokens
+   via rgb(var(--drone-*) / <alpha>). Root defaults to dark. */
+:root,
+.dark {
+  --drone-bg: 15 17 23;
+  --drone-surface: 26 29 39;
+  --drone-border: 42 45 58;
+  --drone-accent: 59 130 246;
+  --drone-success: 34 197 94;
+  --drone-warning: 245 158 11;
+  --drone-danger: 239 68 68;
+  --drone-text: 226 232 240;
+  --drone-muted: 148 163 184;
+}
+
+.light {
+  --drone-bg: 241 245 249;
+  --drone-surface: 255 255 255;
+  --drone-border: 203 213 225;
+  --drone-accent: 37 99 235;
+  --drone-success: 22 163 74;
+  --drone-warning: 217 119 6;
+  --drone-danger: 220 38 38;
+  --drone-text: 15 23 42;
+  --drone-muted: 71 85 105;
+}
+
 /* Global resets for mobile GCS */
 html, body {
   @apply h-full overflow-hidden;
@@ -13,9 +40,9 @@ html, body {
   @apply h-full flex flex-col;
 }
 
-/* Leaflet overrides for dark theme */
+/* Leaflet overrides — follow the active theme */
 .leaflet-container {
-  background: #0f1117 !important;
+  background: rgb(var(--drone-bg)) !important;
 }
 
 .leaflet-control-zoom a {

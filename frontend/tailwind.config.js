@@ -5,16 +5,19 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Backed by CSS variables (space-separated RGB channels) so a single
+        // root class (.dark / .light) recolors the whole app. Triplet form
+        // preserves Tailwind's /opacity modifiers.
         drone: {
-          bg: '#0f1117',
-          surface: '#1a1d27',
-          border: '#2a2d3a',
-          accent: '#3b82f6',
-          success: '#22c55e',
-          warning: '#f59e0b',
-          danger: '#ef4444',
-          text: '#e2e8f0',
-          muted: '#94a3b8',
+          bg: 'rgb(var(--drone-bg) / <alpha-value>)',
+          surface: 'rgb(var(--drone-surface) / <alpha-value>)',
+          border: 'rgb(var(--drone-border) / <alpha-value>)',
+          accent: 'rgb(var(--drone-accent) / <alpha-value>)',
+          success: 'rgb(var(--drone-success) / <alpha-value>)',
+          warning: 'rgb(var(--drone-warning) / <alpha-value>)',
+          danger: 'rgb(var(--drone-danger) / <alpha-value>)',
+          text: 'rgb(var(--drone-text) / <alpha-value>)',
+          muted: 'rgb(var(--drone-muted) / <alpha-value>)',
         },
       },
     },

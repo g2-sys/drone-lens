@@ -8,6 +8,15 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>DroneLens</title>
     <link rel="icon" type="image/svg+xml" href="/drone-icon.svg" />
+    <script>
+      // Apply the saved theme before first paint (no flash).
+      try {
+        var t = localStorage.getItem('theme') || 'dark'
+        var e = document.documentElement
+        e.classList.remove('dark', 'light')
+        e.classList.add(t === 'light' ? 'light' : 'dark')
+      } catch (_) {}
+    </script>
   </head>
   <body class="bg-drone-bg text-drone-text">
     <div id="app"></div>
