@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useApi } from '@/composables/useApi'
 import { useTelemetry } from '@/composables/useTelemetry'
 
@@ -16,6 +16,35 @@ const emit = defineEmits<{ close: [] }>()
 
 const api = useApi()
 const telemetry = useTelemetry()
+
+// ── Messages panel sizing — TUNE THESE ───────────────────────────────────
+// Text stays a fixed size, so a smaller box just shows fewer messages.
+// Width and height are INDEPENDENT: width tracks window width, height tracks
+// window height.
+//   panel width  = WIDTH_FRACTION  × window width
+//   panel height = HEIGHT_FRACTION × window height
+const WIDTH_FRACTION = 0.20 // e.g. 0.17 = 17% of the window's width
+const HEIGHT_FRACTION = 0.35 // e.g. 0.50 = 50% of the window's height
+// Clamps (px) so it stays usable at extreme window sizes. Widen to taste.
+const MIN_W = 120
+const MAX_W = 480
+const MIN_H = 160
+const MAX_H = 690
+// ─────────────────────────────────────────────────────────────────────────
+
+const vw = ref(window.innerWidth)
+const vh = ref(window.innerHeight)
+function onResize() {
+  vw.value = window.innerWidth
+  vh.value = window.innerHeight
+}
+const clampPx = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+const panelStyle = computed(() => ({
+  width: `${Math.round(clampPx(WIDTH_FRACTION * vw.value, MIN_W, MAX_W))}px`,
+  height: `${Math.round(clampPx(HEIGHT_FRACTION * vh.value, MIN_H, MAX_H))}px`,
+}))
+onMounted(() => window.addEventListener('resize', onResize))
+onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
 // Stored seq-ascending; displayed newest-first.
 const messages = ref<Msg[]>([])
@@ -82,7 +111,8 @@ watch(() => telemetry.lastStatusSeq, () => {
   <Teleport to="body">
     <div
       v-if="open"
-      class="fixed left-2 top-36 z-[1400] w-[280px] max-w-[calc(100vw-1rem)] h-[400px] max-h-[calc(100vh-8rem)] flex flex-col bg-drone-surface/95 backdrop-blur-sm border border-drone-border rounded-xl shadow-2xl"
+      class="fixed left-2 top-36 z-[1400] flex flex-col bg-drone-surface/95 backdrop-blur-sm border border-drone-border rounded-xl shadow-2xl"
+      :style="panelStyle"
     >
       <!-- Header -->
       <div class="flex items-center justify-between px-3 py-2 border-b border-drone-border shrink-0">

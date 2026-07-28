@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, watch, onUnmounted } from 'vue'
 import { useTelemetry } from '@/composables/useTelemetry'
 import { useApi } from '@/composables/useApi'
 import { useToast } from '@/composables/useToast'
@@ -18,26 +18,29 @@ const toast = useToast()
 const showArmConfirm = ref(false)
 const showHud = ref(true)
 
-// ArduPilot messages panel + unread badge. Baseline the "seen" counter to the
-// first non-zero seq so an existing backlog isn't shown as a huge unread count.
+// ArduPilot messages panel. The MSG button shows a red dot while a warning or
+// worse (severity <= 4) has been seen recently; it clears when none arrive for
+// WARN_WINDOW_MS, so a still-active (repeating) warning keeps it lit.
 const showMessages = ref(false)
-const lastSeenSeq = ref(0)
-const seqBaselined = ref(false)
+const activeWarning = ref(false)
+const WARN_WINDOW_MS = 32000
+let warnTimer: ReturnType<typeof setTimeout> | null = null
 watch(
   () => telemetry.lastStatusSeq,
-  (seq) => {
-    if (!seqBaselined.value && seq > 0) {
-      lastSeenSeq.value = seq
-      seqBaselined.value = true
+  () => {
+    if (telemetry.lastStatusSeverity <= 4) {
+      activeWarning.value = true
+      if (warnTimer) clearTimeout(warnTimer)
+      warnTimer = setTimeout(() => { activeWarning.value = false }, WARN_WINDOW_MS)
     }
   },
-  { immediate: true },
 )
-const unread = computed(() => Math.max(0, telemetry.lastStatusSeq - lastSeenSeq.value))
 function openMessages() {
   showMessages.value = true
-  lastSeenSeq.value = telemetry.lastStatusSeq
 }
+onUnmounted(() => {
+  if (warnTimer) clearTimeout(warnTimer)
+})
 
 // Which view fills the screen. The other shrinks into the lower-left squircle
 // preview. The video feed is always the default primary view on load.
@@ -230,11 +233,9 @@ async function handleLand() {
       >
         MSG
         <span
-          v-if="unread > 0"
-          class="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-drone-danger text-white text-[10px] font-bold flex items-center justify-center"
-        >
-          {{ unread > 99 ? '99+' : unread }}
-        </span>
+          v-if="activeWarning"
+          class="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-drone-danger border border-drone-surface"
+        />
       </button>
 
       <!-- Spacer -->
