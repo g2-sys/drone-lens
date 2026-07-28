@@ -106,10 +106,16 @@ class MAVLinkManager:
         self._handlers: dict[str, list[Callable]] = {}
         self._heartbeat_task: asyncio.Task | None = None
         self._recv_task: asyncio.Task | None = None
+        self._rx_count = 0  # total messages received (for link data-rate)
 
     @property
     def is_connected(self) -> bool:
         return self.connection is not None
+
+    @property
+    def rx_count(self) -> int:
+        """Total non-BAD_DATA messages received since start (link data-rate)."""
+        return self._rx_count
 
     def connect(self) -> None:
         """Establish MAVLink connection."""
@@ -291,6 +297,8 @@ class MAVLinkManager:
                     msg_type = msg.get_type()
                     if msg_type == "BAD_DATA":
                         continue
+
+                    self._rx_count += 1
 
                     # Dispatch to registered handlers
                     handlers = self._handlers.get(msg_type, [])

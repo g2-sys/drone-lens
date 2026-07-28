@@ -14,6 +14,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from core.config import init_config, get_config
 from core.mavlink_manager import init_mavlink_manager
+from core.vehicle_state import get_vehicle_state
+from utils.jetson_power import JetsonPower
 from services.telemetry_service import TelemetryService
 from services.mission_service import MissionService
 from services.param_service import ParamService
@@ -123,12 +125,27 @@ async def lifespan(app: FastAPI):
     gimbal_svc = GimbalService(config.gimbal)
     set_gimbal_service(gimbal_svc)
 
+    # Companion computer (Jetson) power monitor + link data-rate, updated at 1 Hz.
+    jetson_power = JetsonPower()
+
+    async def system_stats_loop() -> None:
+        vs = get_vehicle_state()
+        prev_rx = mav_manager.rx_count
+        while True:
+            await asyncio.sleep(1.0)
+            w = jetson_power.read_watts()
+            vs.jetson_power = round(w, 1) if w is not None else 0.0
+            cur_rx = mav_manager.rx_count
+            vs.link_msg_rate = float(max(0, cur_rx - prev_rx))
+            prev_rx = cur_rx
+
     # Start background tasks
     tasks = []
     if mav_manager.is_connected:
         tasks.append(asyncio.create_task(mav_manager.start()))
     tasks.append(asyncio.create_task(telemetry_broadcast_loop()))
     tasks.append(asyncio.create_task(joystick_svc.start_override_loop()))
+    tasks.append(asyncio.create_task(system_stats_loop()))
     if config.gimbal.enabled:
         await gimbal_svc.start()
 

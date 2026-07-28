@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useWebSocket } from '@/composables/useWebSocket'
-import { updateTelemetry, useTelemetry } from '@/composables/useTelemetry'
+import { updateTelemetry, setLinkLatency, useTelemetry } from '@/composables/useTelemetry'
 import ToastContainer from '@/components/controls/ToastContainer.vue'
 
 const router = useRouter()
@@ -10,15 +10,30 @@ const route = useRoute()
 const telemetry = useTelemetry()
 
 // Connect telemetry WebSocket
-const { connected: wsConnected, connect } = useWebSocket({
+const { connected: wsConnected, connect, send } = useWebSocket({
   url: '/ws/telemetry',
   onMessage: (data) => {
+    // Latency probe reply — not vehicle state.
+    if (data.type === 'pong') {
+      if (typeof data.t === 'number') setLinkLatency(Date.now() - data.t)
+      return
+    }
     updateTelemetry(data)
   },
 })
 
+// Measure link round-trip latency once a second.
+let pingTimer: ReturnType<typeof setInterval> | null = null
+
 onMounted(() => {
   connect()
+  pingTimer = setInterval(() => {
+    if (wsConnected.value) send({ type: 'ping', t: Date.now() })
+    else setLinkLatency(-1)
+  }, 1000)
+})
+onUnmounted(() => {
+  if (pingTimer) clearInterval(pingTimer)
 })
 
 const tabs = [
@@ -90,8 +105,8 @@ function navigateTo(name: string) {
         @click="navigateTo(tab.name)"
       >
         <svg class="w-5 h-5 mb-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <!-- Fly icon (plane) -->
-          <path v-if="tab.icon === 'fly'" d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z" stroke-linejoin="round" />
+          <!-- Fly icon (quadcopter) -->
+          <path v-if="tab.icon === 'fly'" d="M5 5 19 19M19 5 5 19M1.8 5a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0M15.8 5a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0M1.8 19a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0M15.8 19a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0" stroke-linejoin="round" />
           <!-- Plan icon (pin) -->
           <path v-else-if="tab.icon === 'plan'" d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z M12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" />
           <!-- Logs icon (folder) -->

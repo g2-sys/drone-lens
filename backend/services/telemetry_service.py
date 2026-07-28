@@ -16,6 +16,17 @@ from utils.mavlink_enums import COPTER_MODES, GPS_FIX_TYPES, SEVERITY_NAMES, VEH
 logger = logging.getLogger("dronelens.telemetry")
 
 
+def _haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Great-circle distance between two lat/lng points, in meters."""
+    r = 6371000.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
 class TelemetryService:
     """Registers MAVLink handlers to keep VehicleState up to date."""
 
@@ -97,6 +108,11 @@ class TelemetryService:
         s.alt_msl = msg.alt / 1000.0
         s.alt_rel = msg.relative_alt / 1000.0
         s.heading = msg.hdg / 100.0 if msg.hdg != 65535 else s.yaw % 360
+        # Horizontal distance to home (0 until home is known / position valid)
+        if (s.home_lat or s.home_lng) and (s.lat or s.lng):
+            s.distance_to_home = _haversine_m(s.lat, s.lng, s.home_lat, s.home_lng)
+        else:
+            s.distance_to_home = 0.0
 
     def _handle_gps_raw(self, msg) -> None:
         s = self.state
@@ -119,6 +135,7 @@ class TelemetryService:
         s.groundspeed = msg.groundspeed
         s.airspeed = msg.airspeed
         s.climb_rate = msg.climb
+        s.throttle = msg.throttle
         if msg.heading >= 0:
             s.heading = msg.heading
 

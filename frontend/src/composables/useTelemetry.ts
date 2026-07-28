@@ -13,6 +13,7 @@ export interface TelemetryState {
   heading: number
   homeLat: number
   homeLng: number
+  distanceToHome: number
 
   roll: number
   pitch: number
@@ -21,6 +22,8 @@ export interface TelemetryState {
   groundspeed: number
   airspeed: number
   climbRate: number
+  throttle: number
+  jetsonPower: number
 
   voltage: number
   current: number
@@ -32,6 +35,9 @@ export interface TelemetryState {
   gpsStatus: string
 
   rssi: number
+
+  linkLatency: number
+  linkMsgRate: number
 
   fenceStatus: string
   fenceBreach: boolean
@@ -60,6 +66,7 @@ const state = reactive<TelemetryState>({
   heading: 0,
   homeLat: 0,
   homeLng: 0,
+  distanceToHome: 0,
 
   roll: 0,
   pitch: 0,
@@ -68,6 +75,8 @@ const state = reactive<TelemetryState>({
   groundspeed: 0,
   airspeed: 0,
   climbRate: 0,
+  throttle: 0,
+  jetsonPower: 0,
 
   voltage: 0,
   current: 0,
@@ -79,6 +88,9 @@ const state = reactive<TelemetryState>({
   gpsStatus: 'No Fix',
 
   rssi: 0,
+
+  linkLatency: -1,
+  linkMsgRate: 0,
 
   fenceStatus: 'Disabled',
   fenceBreach: false,
@@ -107,6 +119,7 @@ export function updateTelemetry(data: Record<string, any>) {
   state.heading = data.heading ?? 0
   state.homeLat = data.home_lat ?? 0
   state.homeLng = data.home_lng ?? 0
+  state.distanceToHome = data.distance_to_home ?? 0
 
   state.roll = data.roll ?? 0
   state.pitch = data.pitch ?? 0
@@ -115,6 +128,8 @@ export function updateTelemetry(data: Record<string, any>) {
   state.groundspeed = data.groundspeed ?? 0
   state.airspeed = data.airspeed ?? 0
   state.climbRate = data.climb_rate ?? 0
+  state.throttle = data.throttle ?? 0
+  state.jetsonPower = data.jetson_power ?? 0
 
   state.voltage = data.voltage ?? 0
   state.current = data.current ?? 0
@@ -126,6 +141,7 @@ export function updateTelemetry(data: Record<string, any>) {
   state.gpsStatus = data.gps_status ?? 'No Fix'
 
   state.rssi = data.rssi ?? 0
+  state.linkMsgRate = data.link_msg_rate ?? 0
 
   state.fenceStatus = data.fence_status ?? 'Disabled'
   state.fenceBreach = data.fence_breach ?? false
@@ -139,6 +155,12 @@ export function updateTelemetry(data: Record<string, any>) {
   state.lastStatusSeq = data.last_status_seq ?? 0
 
   state.timestamp = data.timestamp ?? 0
+}
+
+// Round-trip latency (ms) isn't part of the broadcast — it's measured by the
+// App's ping/pong loop and pushed in here.
+export function setLinkLatency(ms: number) {
+  state.linkLatency = ms
 }
 
 export function useTelemetry() {

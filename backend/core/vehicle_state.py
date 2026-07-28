@@ -28,6 +28,7 @@ class VehicleState:
     home_lat: float = 0.0
     home_lng: float = 0.0
     home_alt: float = 0.0
+    distance_to_home: float = 0.0  # meters, horizontal (0 until home known)
 
     # Attitude (degrees)
     roll: float = 0.0
@@ -38,6 +39,12 @@ class VehicleState:
     groundspeed: float = 0.0
     airspeed: float = 0.0
     climb_rate: float = 0.0
+    throttle: float = 0.0  # percent (0-100), from VFR_HUD
+
+    # Companion computer (Jetson) total board power, watts (0 if unavailable)
+    jetson_power: float = 0.0
+    # MAVLink messages received per second (link data rate / health)
+    link_msg_rate: float = 0.0
 
     # Battery
     voltage: float = 0.0

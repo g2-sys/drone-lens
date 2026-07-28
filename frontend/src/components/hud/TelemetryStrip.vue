@@ -1,62 +1,162 @@
 <script setup lang="ts">
+import { ref, computed } from 'vue'
 import { useTelemetry } from '@/composables/useTelemetry'
 
-const telemetry = useTelemetry()
+const t = useTelemetry()
 
-function batteryColor(pct: number): string {
-  if (pct < 0) return 'text-drone-muted'
-  if (pct < 20) return 'text-drone-danger'
-  if (pct < 40) return 'text-drone-warning'
+interface Metric {
+  id: string
+  label: string
+  value: () => string
+  unit?: string
+  sub?: () => string
+  color?: () => string
+}
+
+function fmtTime(s: number): string {
+  const m = Math.floor(s / 60)
+  const sec = Math.floor(s % 60)
+  return `${m}:${sec.toString().padStart(2, '0')}`
+}
+function batteryColor(): string {
+  const p = t.remaining
+  if (p < 0) return 'text-drone-muted'
+  if (p < 20) return 'text-drone-danger'
+  if (p < 40) return 'text-drone-warning'
   return 'text-drone-text'
+}
+function gpsColor(): string {
+  return t.fixType >= 3 ? 'text-drone-success' : t.fixType >= 2 ? 'text-drone-warning' : 'text-drone-danger'
+}
+function linkColor(): string {
+  const ms = t.linkLatency
+  if (ms < 0) return 'text-drone-danger' // no reply / disconnected
+  if (ms < 120) return 'text-drone-success'
+  if (ms < 300) return 'text-drone-warning'
+  return 'text-drone-danger'
+}
+
+// Catalog of in-flight data points a cell can show.
+const catalog: Metric[] = [
+  { id: 'alt', label: 'Alt', unit: 'm', value: () => t.altRel.toFixed(1),
+    sub: () => `${t.climbRate >= 0 ? '▲' : '▼'}${Math.abs(t.climbRate).toFixed(1)} m/s` },
+  { id: 'altMsl', label: 'MSL', unit: 'm', value: () => t.altMsl.toFixed(1) },
+  { id: 'gndSpeed', label: 'Gnd Spd', unit: 'm/s', value: () => t.groundspeed.toFixed(1) },
+  { id: 'airSpeed', label: 'Air Spd', unit: 'm/s', value: () => t.airspeed.toFixed(1) },
+  { id: 'climb', label: 'Climb', unit: 'm/s', value: () => t.climbRate.toFixed(1),
+    color: () => (t.climbRate >= 0 ? 'text-drone-success' : 'text-drone-warning') },
+  { id: 'heading', label: 'HDG', unit: '°', value: () => String(Math.round(t.heading)) },
+  { id: 'distHome', label: 'Dist Home', unit: 'm', value: () => t.distanceToHome.toFixed(0) },
+  { id: 'throttle', label: 'Throttle', unit: '%', value: () => String(Math.round(t.throttle)) },
+  { id: 'battPct', label: 'Batt', unit: 'V', color: batteryColor,
+    value: () => t.voltage.toFixed(1),
+    sub: () => `${t.remaining >= 0 ? t.remaining + '%' : '--'} ${t.current.toFixed(1)}A` },
+  { id: 'power', label: 'Drone Pwr', unit: 'W', value: () => (t.voltage * t.current).toFixed(0) },
+  { id: 'jetsonPower', label: 'Jetson', unit: 'W', value: () => t.jetsonPower.toFixed(1) },
+  { id: 'current', label: 'Current', unit: 'A', value: () => t.current.toFixed(1) },
+  { id: 'gps', label: 'GPS', color: gpsColor, value: () => t.gpsStatus,
+    sub: () => `${t.satellites}sat HDOP${t.hdop.toFixed(1)}` },
+  { id: 'sats', label: 'Sats', value: () => String(t.satellites), sub: () => `HDOP ${t.hdop.toFixed(1)}` },
+  { id: 'rssi', label: 'RSSI', value: () => String(t.rssi) },
+  { id: 'link', label: 'Link', unit: 'ms', color: linkColor,
+    value: () => (t.linkLatency >= 0 ? String(Math.round(t.linkLatency)) : '--'),
+    sub: () => `${Math.round(t.linkMsgRate)} msg/s` },
+  { id: 'time', label: 'Time', value: () => fmtTime(t.flightTime) },
+  { id: 'mode', label: 'Mode', value: () => t.mode },
+]
+const byId: Record<string, Metric> = Object.fromEntries(catalog.map((m) => [m.id, m]))
+function metric(id: string): Metric {
+  return byId[id] ?? catalog[0]
+}
+
+const DEFAULTS = ['alt', 'gndSpeed', 'battPct', 'gps']
+function loadSelected(): string[] {
+  try {
+    const raw = localStorage.getItem('telemetry_slots')
+    if (raw) {
+      const arr = JSON.parse(raw)
+      if (Array.isArray(arr) && arr.length === 4 && arr.every((id) => byId[id])) return arr
+    }
+  } catch {
+    // ignore malformed storage
+  }
+  return [...DEFAULTS]
+}
+
+const selected = ref<string[]>(loadSelected())
+const cells = computed(() => selected.value.map(metric))
+
+const pickerOpen = ref(false)
+const pickerSlot = ref(0)
+function openPicker(i: number) {
+  pickerSlot.value = i
+  pickerOpen.value = true
+}
+function choose(id: string) {
+  const next = [...selected.value]
+  next[pickerSlot.value] = id
+  selected.value = next
+  localStorage.setItem('telemetry_slots', JSON.stringify(next))
+  pickerOpen.value = false
 }
 </script>
 
 <template>
   <div class="grid grid-cols-4 gap-px bg-drone-border">
-    <!-- Altitude -->
-    <div class="bg-drone-surface px-2 py-1.5 text-center">
-      <div class="text-[10px] text-drone-muted uppercase tracking-wider">Alt</div>
-      <div class="text-sm font-bold font-mono">{{ telemetry.altRel.toFixed(1) }}<span class="text-[10px] text-drone-muted">m</span></div>
-      <div
-        class="text-[10px] font-mono"
-        :class="telemetry.climbRate >= 0 ? 'text-drone-success' : 'text-drone-warning'"
-      >
-        {{ telemetry.climbRate >= 0 ? '&#9650;' : '&#9660;' }}{{ Math.abs(telemetry.climbRate).toFixed(1) }} m/s
+    <button
+      v-for="(m, i) in cells"
+      :key="i"
+      class="bg-drone-surface px-2 py-1.5 text-center active:bg-drone-border/40 min-w-0"
+      @click="openPicker(i)"
+    >
+      <div class="text-[10px] text-drone-muted uppercase tracking-wider truncate">{{ m.label }}</div>
+      <div class="text-sm font-bold font-mono truncate" :class="m.color ? m.color() : 'text-drone-text'">
+        {{ m.value() }}<span v-if="m.unit" class="text-[10px] text-drone-muted">{{ m.unit }}</span>
       </div>
-    </div>
-
-    <!-- Speed -->
-    <div class="bg-drone-surface px-2 py-1.5 text-center">
-      <div class="text-[10px] text-drone-muted uppercase tracking-wider">Spd</div>
-      <div class="text-sm font-bold font-mono">{{ telemetry.groundspeed.toFixed(1) }}<span class="text-[10px] text-drone-muted">m/s</span></div>
-      <div class="text-[10px] text-drone-muted font-mono">
-        HDG {{ Math.round(telemetry.heading) }}°
+      <div class="text-[10px] text-drone-muted font-mono truncate min-h-[13px]">
+        {{ m.sub ? m.sub() : '' }}
       </div>
-    </div>
-
-    <!-- Battery -->
-    <div class="bg-drone-surface px-2 py-1.5 text-center">
-      <div class="text-[10px] text-drone-muted uppercase tracking-wider">Batt</div>
-      <div class="text-sm font-bold font-mono" :class="batteryColor(telemetry.remaining)">
-        {{ telemetry.remaining >= 0 ? telemetry.remaining + '%' : '--' }}
-      </div>
-      <div class="text-[10px] text-drone-muted font-mono">
-        {{ telemetry.voltage.toFixed(1) }}V {{ telemetry.current.toFixed(1) }}A
-      </div>
-    </div>
-
-    <!-- GPS -->
-    <div class="bg-drone-surface px-2 py-1.5 text-center">
-      <div class="text-[10px] text-drone-muted uppercase tracking-wider">GPS</div>
-      <div
-        class="text-sm font-bold"
-        :class="telemetry.fixType >= 3 ? 'text-drone-success' : telemetry.fixType >= 2 ? 'text-drone-warning' : 'text-drone-danger'"
-      >
-        {{ telemetry.gpsStatus }}
-      </div>
-      <div class="text-[10px] text-drone-muted font-mono">
-        {{ telemetry.satellites }}sat HDOP{{ telemetry.hdop.toFixed(1) }}
-      </div>
-    </div>
+    </button>
   </div>
+
+  <!-- Data-point picker -->
+  <Teleport to="body">
+    <div
+      v-if="pickerOpen"
+      class="fixed inset-0 bg-black/60 flex items-center justify-center z-[9998]"
+      @click="pickerOpen = false"
+    >
+      <div
+        class="bg-drone-surface border border-drone-border rounded-2xl w-full max-w-md mx-4 max-h-[70vh] flex flex-col shadow-2xl"
+        @click.stop
+      >
+        <div class="flex items-center justify-between px-4 py-3 border-b border-drone-border shrink-0">
+          <h3 class="text-sm font-bold text-drone-text">Select data point</h3>
+          <button
+            class="w-7 h-7 flex items-center justify-center rounded-lg text-drone-muted"
+            aria-label="Close"
+            @click="pickerOpen = false"
+          >
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </div>
+        <div class="overflow-y-auto p-2 grid grid-cols-2 gap-1.5">
+          <button
+            v-for="m in catalog"
+            :key="m.id"
+            class="text-left px-3 py-2 rounded-lg border"
+            :class="selected[pickerSlot] === m.id
+              ? 'border-drone-accent bg-drone-accent/10'
+              : 'border-drone-border bg-drone-bg'"
+            @click="choose(m.id)"
+          >
+            <div class="text-xs font-bold text-drone-text">{{ m.label }}</div>
+            <div class="text-[10px] text-drone-muted font-mono truncate">{{ m.value() }}{{ m.unit || '' }}</div>
+          </button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>

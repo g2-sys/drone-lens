@@ -16,6 +16,9 @@ router = APIRouter()
 
 # Active WebSocket connections
 _clients: set[WebSocket] = set()
+# Per-connection send lock: the broadcast loop and the per-client receive loop
+# (pong replies) both send on the same socket, so serialize sends per client.
+_send_locks: dict[WebSocket, asyncio.Lock] = {}
 
 # Joystick service reference (set from main.py)
 _joystick_service = None
@@ -30,10 +33,20 @@ def get_connected_clients() -> set[WebSocket]:
     return _clients
 
 
+async def _safe_send(ws: WebSocket, text: str) -> None:
+    lock = _send_locks.get(ws)
+    if lock is None:
+        await ws.send_text(text)
+        return
+    async with lock:
+        await ws.send_text(text)
+
+
 @router.websocket("/ws/telemetry")
 async def telemetry_ws(websocket: WebSocket):
     await websocket.accept()
     _clients.add(websocket)
+    _send_locks[websocket] = asyncio.Lock()
     logger.info("Telemetry WebSocket client connected (%d total)", len(_clients))
 
     try:
@@ -42,7 +55,7 @@ async def telemetry_ws(websocket: WebSocket):
             try:
                 data = await asyncio.wait_for(websocket.receive_text(), timeout=0.05)
                 msg = json.loads(data)
-                await _handle_client_message(msg)
+                await _handle_client_message(websocket, msg)
             except asyncio.TimeoutError:
                 pass
             except json.JSONDecodeError:
@@ -54,10 +67,11 @@ async def telemetry_ws(websocket: WebSocket):
         logger.exception("WebSocket error")
     finally:
         _clients.discard(websocket)
+        _send_locks.pop(websocket, None)
         logger.info("Telemetry WebSocket client disconnected (%d total)", len(_clients))
 
 
-async def _handle_client_message(msg: dict) -> None:
+async def _handle_client_message(websocket: WebSocket, msg: dict) -> None:
     """Handle messages from the frontend (e.g., joystick axes)."""
     msg_type = msg.get("type")
     if msg_type == "joystick":
@@ -75,7 +89,8 @@ async def _handle_client_message(msg: dict) -> None:
         if _joystick_service is not None:
             _joystick_service.disable()
     elif msg_type == "ping":
-        pass  # Keep-alive, no action needed
+        # Echo the client's timestamp so it can measure round-trip latency.
+        await _safe_send(websocket, json.dumps({"type": "pong", "t": msg.get("t")}))
 
 
 async def broadcast_telemetry() -> None:
@@ -88,13 +103,15 @@ async def broadcast_telemetry() -> None:
     data = json.dumps(state.to_dict())
 
     disconnected = set()
-    for ws in _clients:
+    for ws in list(_clients):
         try:
-            await ws.send_text(data)
+            await _safe_send(ws, data)
         except Exception:
             disconnected.add(ws)
 
     _clients.difference_update(disconnected)
+    for ws in disconnected:
+        _send_locks.pop(ws, None)
 
 
 async def telemetry_broadcast_loop() -> None:
