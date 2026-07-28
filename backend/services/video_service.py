@@ -6,6 +6,8 @@ import asyncio
 import json
 import logging
 import shlex
+import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,6 +53,9 @@ class VideoService:
         self._gst_loaded = False
         self._gst_error = ""
         self._active_sessions = 0
+        # Cached result of the out-of-process GPU/NVENC health probe. None = not
+        # probed yet; True = healthy (skip further probes); False = re-probe next time.
+        self._encoder_ok: bool | None = None
         self.Gst: Any = None
         self.GstWebRTC: Any = None
         self.GstSdp: Any = None
@@ -216,7 +221,24 @@ class VideoService:
             return
 
         self._load_gst()
-        session = _GstWebRTCSession(self, websocket, asyncio.get_running_loop())
+
+        # Pre-flight the GPU elements in a throwaway subprocess. If the Jetson's
+        # NVENC/GPU stack is down, those elements segfault or hang at init — a
+        # native crash we cannot catch in-process. Probing out-of-process lets
+        # that crash die with the subprocess instead of taking the backend
+        # (telemetry + gimbal) down with it.
+        loop = asyncio.get_running_loop()
+        if not await loop.run_in_executor(None, self._probe_gpu):
+            logger.warning("Video refused: GPU/NVENC pre-flight probe failed")
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "detail": "Video unavailable: GPU/NVENC not initialized (a reboot may be required)",
+                }
+            )
+            return
+
+        session = _GstWebRTCSession(self, websocket, loop)
         self._active_sessions += 1
         try:
             await session.run()
@@ -252,13 +274,55 @@ class VideoService:
         if self.config.encoder == "nvv4l2h264enc":
             return (
                 "nvvidconv ! video/x-raw(memory:NVMM),format=NV12 "
-                f"! nvv4l2h264enc bitrate={self.config.bitrate} preset-level=1 "
+                f"! nvv4l2h264enc bitrate={self.config.bitrate} "
                 "maxperf-enable=1 profile=0 insert-sps-pps=1 insert-vui=1 idrinterval=30"
             )
         return (
             f"x264enc tune=zerolatency speed-preset=ultrafast bitrate={bitrate_kbps} "
             "key-int-max=30 byte-stream=true"
         )
+
+    def _uses_gpu(self) -> bool:
+        """Whether the active pipeline uses Jetson nv* (GPU) elements."""
+        st = self.config.source_type.lower()
+        return self.config.encoder == "nvv4l2h264enc" or st in ("rtsp", "csi")
+
+    def _probe_gpu(self) -> bool:
+        """Health-check the GPU elements in a short-lived subprocess.
+
+        `nvvidconv`/`nvv4l2h264enc` segfault or hang at init when the Jetson
+        GPU/NVENC stack is unavailable — a native crash Python can't catch.
+        Running them in a throwaway process contains that crash: the subprocess
+        dies, the backend survives. Cached once healthy.
+        """
+        if self._encoder_ok:
+            return True
+        if not self._uses_gpu():
+            self._encoder_ok = True
+            return True
+        gstlaunch = shutil.which("gst-launch-1.0")
+        if not gstlaunch:
+            return True  # can't probe — don't block the in-process attempt
+        cmd = [gstlaunch, "-q", "videotestsrc", "num-buffers=2", "!", "nvvidconv"]
+        if self.config.encoder == "nvv4l2h264enc":
+            cmd += ["!", "video/x-raw(memory:NVMM),format=NV12", "!", "nvv4l2h264enc"]
+        else:
+            cmd += ["!", "video/x-raw,format=I420"]
+        cmd += ["!", "fakesink"]
+        try:
+            result = subprocess.run(
+                cmd, timeout=8, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+            ok = result.returncode == 0
+        except subprocess.TimeoutExpired:
+            logger.warning("GPU probe timed out — treating NVENC as unavailable")
+            ok = False
+        except Exception:
+            logger.exception("GPU probe failed to run")
+            ok = False
+        if ok:
+            self._encoder_ok = True
+        return ok
 
     def _load_gst(self) -> None:
         if self._gst_loaded:
