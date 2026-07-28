@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useTelemetry } from '@/composables/useTelemetry'
 import { useApi } from '@/composables/useApi'
 import { useToast } from '@/composables/useToast'
@@ -36,6 +36,7 @@ const sections = [
   { id: 'connection', label: 'Connection' },
   { id: 'params', label: 'Parameters' },
   { id: 'calibration', label: 'Calibration' },
+  { id: 'logging', label: 'Logging' },
   { id: 'map', label: 'Map' },
   { id: 'display', label: 'Display' },
   { id: 'units', label: 'Units' },
@@ -43,6 +44,86 @@ const sections = [
   { id: 'about', label: 'About' },
 ]
 const activeSection = ref('connection')
+
+// ---- Logging (FC log params + companion streaming status) ----------------
+const logLoading = ref(false)
+const logSaving = ref(false)
+const logLoaded = ref(false)
+const logBackendType = ref<number | null>(null)
+const logDisarmed = ref<number | null>(null)
+const logBufsize = ref<number | null>(null)
+const logBitmask = ref<number | null>(null)
+const logStream = ref<{ recording: boolean; armed: boolean; blocks: number; linked: boolean }>(
+  { recording: false, armed: false, blocks: 0, linked: false },
+)
+
+const jetsonOn = computed(() => ((logBackendType.value ?? 0) & 2) !== 0)
+const fcSdOn = computed(() => ((logBackendType.value ?? 0) & 1) !== 0)
+
+async function loadLogStream() {
+  try {
+    logStream.value = await api.get('/api/logs/stream/status')
+  } catch { /* backend may be starting */ }
+}
+
+async function loadLogParams() {
+  logLoading.value = true
+  const names = ['LOG_BACKEND_TYPE', 'LOG_DISARMED', 'LOG_MAV_BUFSIZE', 'LOG_BITMASK']
+  const refs = [logBackendType, logDisarmed, logBufsize, logBitmask]
+  try {
+    const res = await Promise.all(names.map((n) => api.get(`/api/params/${n}`).catch(() => null)))
+    res.forEach((r, i) => { if (r && r.value != null) refs[i].value = Math.round(r.value) })
+    logLoaded.value = true
+  } finally {
+    logLoading.value = false
+  }
+  loadLogStream()
+}
+
+async function applyLogParam(name: string, value: number, label: string): Promise<number | null> {
+  logSaving.value = true
+  try {
+    const res = await api.put(`/api/params/${name}`, { value })
+    toast.success(`${label} set to ${Math.round(res.confirmed)}`)
+    return Math.round(res.confirmed)
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : `Failed to set ${label}`)
+    return null
+  } finally {
+    logSaving.value = false
+  }
+}
+
+async function setBackend(jetson: boolean, fcSd: boolean) {
+  const v = (jetson ? 2 : 0) + (fcSd ? 1 : 0)
+  const c = await applyLogParam('LOG_BACKEND_TYPE', v, 'Log backend')
+  if (c != null) logBackendType.value = c
+}
+function toggleJetson(e: Event) { setBackend((e.target as HTMLInputElement).checked, fcSdOn.value) }
+function toggleFcSd(e: Event) { setBackend(jetsonOn.value, (e.target as HTMLInputElement).checked) }
+
+async function toggleDisarmed(e: Event) {
+  const v = (e.target as HTMLInputElement).checked ? 1 : 0
+  const c = await applyLogParam('LOG_DISARMED', v, 'Log while disarmed')
+  if (c != null) logDisarmed.value = c
+}
+
+async function applyBufsize() {
+  if (logBufsize.value == null) return
+  const c = await applyLogParam('LOG_MAV_BUFSIZE', logBufsize.value, 'Send buffer')
+  if (c != null) logBufsize.value = c
+}
+async function applyBitmask() {
+  if (logBitmask.value == null) return
+  const c = await applyLogParam('LOG_BITMASK', logBitmask.value, 'Log bitmask')
+  if (c != null) logBitmask.value = c
+}
+
+// Lazy-load params the first time the Logging tab is opened (params need the link).
+watch(activeSection, (s) => {
+  if (s === 'logging' && !logLoaded.value && !logLoading.value) loadLogParams()
+  if (s === 'logging') loadLogStream()
+})
 
 async function loadConfig() {
   try {
@@ -165,6 +246,88 @@ onMounted(() => {
             </div>
           </div>
           <p class="text-[10px] text-drone-muted mt-2">Connection settings are configured in config.yaml on the server.</p>
+        </div>
+      </template>
+
+      <!-- Logging -->
+      <template v-if="activeSection === 'logging'">
+        <div class="bg-drone-surface border border-drone-border rounded-lg p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-drone-text">Flight Log Recording</h2>
+            <button
+              class="px-2.5 py-1 rounded text-[10px] font-bold bg-drone-surface border border-drone-border text-drone-muted"
+              :disabled="logLoading"
+              @click="loadLogParams"
+            >{{ logLoading ? 'Loading…' : 'Reload' }}</button>
+          </div>
+          <p class="text-[10px] text-drone-muted">
+            By default the flight controller streams its DataFlash log to the Jetson (companion)
+            so it can be graphed instantly and downloaded for lab analysis — nothing is written
+            to the FC SD card.
+          </p>
+
+          <div v-if="logLoading && logBackendType === null" class="text-xs text-drone-muted animate-pulse py-2">
+            Reading logging parameters…
+          </div>
+          <div v-else-if="logBackendType === null" class="text-xs text-drone-warning py-2">
+            Couldn't read logging parameters — connect to the vehicle and press Reload.
+          </div>
+
+          <template v-else>
+            <label class="flex items-center justify-between">
+              <span class="text-sm text-drone-text">Stream logs to Jetson (companion)</span>
+              <input type="checkbox" :checked="jetsonOn" :disabled="logSaving" class="accent-drone-accent" @change="toggleJetson" />
+            </label>
+            <label class="flex items-center justify-between">
+              <span class="text-sm text-drone-text">
+                Also record on FC SD card
+                <span class="block text-[10px] text-drone-muted">SD is small &amp; slow — off by default</span>
+              </span>
+              <input type="checkbox" :checked="fcSdOn" :disabled="logSaving" class="accent-drone-accent" @change="toggleFcSd" />
+            </label>
+            <label class="flex items-center justify-between">
+              <span class="text-sm text-drone-text">
+                Log while disarmed
+                <span class="block text-[10px] text-drone-muted">Off = one log per arm (recommended)</span>
+              </span>
+              <input type="checkbox" :checked="logDisarmed === 1" :disabled="logSaving" class="accent-drone-accent" @change="toggleDisarmed" />
+            </label>
+
+            <div>
+              <label class="text-xs text-drone-muted block mb-1">Send buffer LOG_MAV_BUFSIZE (KB) — fidelity vs FC RAM</label>
+              <div class="flex gap-2">
+                <input v-model.number="logBufsize" type="number" min="1" max="128"
+                  class="flex-1 min-w-0 bg-drone-bg border border-drone-border rounded px-2 py-1.5 text-xs text-drone-text" />
+                <button class="shrink-0 px-3 py-1.5 rounded text-xs font-bold bg-drone-accent/20 text-drone-accent border border-drone-accent/50" :disabled="logSaving" @click="applyBufsize">Apply</button>
+              </div>
+            </div>
+
+            <div>
+              <label class="text-xs text-drone-muted block mb-1">LOG_BITMASK — 65535 = full (lab-grade); trim to save link bandwidth</label>
+              <div class="flex gap-2">
+                <input v-model.number="logBitmask" type="number" min="0"
+                  class="flex-1 min-w-0 bg-drone-bg border border-drone-border rounded px-2 py-1.5 text-xs text-drone-text" />
+                <button class="shrink-0 px-3 py-1.5 rounded text-xs font-bold bg-drone-accent/20 text-drone-accent border border-drone-accent/50" :disabled="logSaving" @click="applyBitmask">Apply</button>
+              </div>
+            </div>
+
+            <p class="text-[10px] text-drone-warning">
+              Note: LOG_BACKEND_TYPE and LOG_MAV_BUFSIZE take effect only after an FC reboot.
+            </p>
+          </template>
+
+          <div class="pt-2 border-t border-drone-border/50 flex items-center justify-between text-xs">
+            <span class="text-drone-muted">Companion capture</span>
+            <span class="flex items-center gap-1.5">
+              <span
+                class="w-1.5 h-1.5 rounded-full"
+                :class="logStream.recording ? 'bg-drone-danger animate-pulse' : (logStream.linked ? 'bg-drone-success' : 'bg-drone-muted')"
+              />
+              <span class="text-drone-text font-bold">
+                {{ logStream.recording ? `Recording (${logStream.blocks} blocks)` : (logStream.linked ? 'Idle' : 'No link') }}
+              </span>
+            </span>
+          </div>
         </div>
       </template>
 

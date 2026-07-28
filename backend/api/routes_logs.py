@@ -8,12 +8,14 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from services.dataflash_stream_service import DataflashStreamService
 from services.log_service import LogService
 
 logger = logging.getLogger("dronelens.api.logs")
 router = APIRouter(prefix="/api/logs", tags=["logs"])
 
 _service: LogService | None = None
+_stream_service: DataflashStreamService | None = None
 
 
 def set_log_service(service: LogService):
@@ -21,10 +23,21 @@ def set_log_service(service: LogService):
     _service = service
 
 
+def set_dataflash_stream_service(service: DataflashStreamService):
+    global _stream_service
+    _stream_service = service
+
+
 def _svc() -> LogService:
     if _service is None:
         raise HTTPException(status_code=503, detail="Log service not initialized")
     return _service
+
+
+def _stream() -> DataflashStreamService:
+    if _stream_service is None:
+        raise HTTPException(status_code=503, detail="Dataflash stream service not initialized")
+    return _stream_service
 
 
 class LogParseRequest(BaseModel):
@@ -46,8 +59,41 @@ async def list_logs():
 
 @router.get("/local")
 async def list_local_logs():
-    """List locally downloaded log files."""
+    """List locally stored log files (FC-pulled + Jetson-streamed)."""
     return {"logs": _svc().get_local_logs()}
+
+
+@router.get("/stream/status")
+async def stream_status():
+    """Live status of the companion DataFlash streaming capture."""
+    return _stream().status()
+
+
+@router.get("/local/{filename}/file")
+async def get_local_log_file(filename: str):
+    """Serve any locally stored log file by name (streamed or downloaded)."""
+    path = _svc().get_local_log_path_by_name(filename)
+    if path is None:
+        raise HTTPException(status_code=404, detail=f"Log {filename} not found locally")
+    return FileResponse(path, filename=path.name, media_type="application/octet-stream")
+
+
+@router.post("/local/{filename}/parse")
+async def parse_local_log(filename: str, req: LogParseRequest):
+    """Parse fields from any locally stored log by name, for instant graphing."""
+    try:
+        data = await _svc().parse_log_fields_by_name(filename, req.fields)
+        return {
+            "filename": filename,
+            "fields": {
+                name: {"count": len(values), "data": values}
+                for name, values in data.items()
+            },
+        }
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/{log_id}/download")

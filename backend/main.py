@@ -23,6 +23,7 @@ from services.fence_service import FenceService
 from services.rally_service import RallyService
 from services.calibration_service import CalibrationService
 from services.log_service import LogService
+from services.dataflash_stream_service import DataflashStreamService
 from services.joystick_service import JoystickService
 from services.video_service import VideoService
 from services.gimbal_service import GimbalService
@@ -34,7 +35,7 @@ from api.routes_params import router as params_router, set_param_service
 from api.routes_fence import router as fence_router, set_fence_service
 from api.routes_rally import router as rally_router, set_rally_service
 from api.routes_calibration import router as calibration_router, set_calibration_service
-from api.routes_logs import router as logs_router, set_log_service
+from api.routes_logs import router as logs_router, set_log_service, set_dataflash_stream_service
 from api.routes_video import router as video_router, ws_router as video_ws_router, set_video_service
 from api.routes_gimbal import router as gimbal_router, set_gimbal_service
 from api.routes_messages import router as messages_router, set_messages_service
@@ -113,6 +114,12 @@ async def lifespan(app: FastAPI):
     log_svc = LogService(mav_manager)
     set_log_service(log_svc)
 
+    # Initialize dataflash streaming service (captures the FC log to the Jetson)
+    dataflash_svc = DataflashStreamService(mav_manager)
+    set_dataflash_stream_service(dataflash_svc)
+    if mav_manager.is_connected:
+        dataflash_svc.start()
+
     # Initialize joystick service
     joystick_svc = JoystickService(mav_manager)
     set_joystick_service(joystick_svc)
@@ -156,6 +163,7 @@ async def lifespan(app: FastAPI):
     # Shutdown
     await joystick_svc.stop()
     await gimbal_svc.stop()
+    await dataflash_svc.stop()  # safe even if never started (cancels its own task)
     for task in tasks:
         task.cancel()
     if mav_manager.is_connected:
