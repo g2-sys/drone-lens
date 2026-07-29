@@ -58,7 +58,7 @@ function closeDropdown() {
     <!-- Dropdown -->
     <div
       v-if="showDropdown"
-      class="absolute bottom-full left-0 mb-1 bg-drone-surface border border-drone-border rounded-lg shadow-xl overflow-hidden min-w-[140px] z-50 max-h-[300px] overflow-y-auto"
+      class="absolute bottom-full left-0 mb-1 bg-drone-surface border border-drone-border rounded-lg shadow-xl overflow-hidden min-w-[140px] z-[1300] max-h-[300px] overflow-y-auto"
     >
       <button
         v-for="mode in modes"
@@ -75,7 +75,7 @@ function closeDropdown() {
     <!-- Click-away overlay -->
     <div
       v-if="showDropdown"
-      class="fixed inset-0 z-40"
+      class="fixed inset-0 z-[1290]"
       @click="closeDropdown"
     />
   </div>
