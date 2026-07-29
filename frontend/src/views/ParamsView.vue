@@ -9,8 +9,14 @@ const toast = useToast()
 const searchQuery = ref('')
 const allParams = ref<Record<string, { value: number; meta: any }>>({})
 const totalCount = ref(0)
+const isComplete = ref(true)
 const isLoading = ref(false)
 const isRefreshing = ref(false)
+
+const loadedCount = computed(() => Object.keys(allParams.value).length)
+const isIncomplete = computed(
+  () => !isComplete.value && totalCount.value > loadedCount.value,
+)
 
 // Editing state
 const editingParam = ref<string | null>(null)
@@ -54,6 +60,7 @@ async function loadParams() {
     const res = await api.get('/api/params')
     allParams.value = res.params
     totalCount.value = res.total || res.count
+    isComplete.value = res.complete ?? true
   } catch (e: any) {
     toast.error(`Failed to load params: ${e.message}`)
   } finally {
@@ -67,7 +74,11 @@ async function refreshFromVehicle() {
     toast.info('Fetching parameters from vehicle...')
     await api.get('/api/params/refresh')
     await loadParams()
-    toast.success(`Loaded ${totalCount.value} parameters`)
+    if (isIncomplete.value) {
+      toast.error(`Loaded ${loadedCount.value} of ${totalCount.value} — some params missing`)
+    } else {
+      toast.success(`Loaded ${loadedCount.value} parameters`)
+    }
   } catch (e: any) {
     toast.error(`Refresh failed: ${e.message}`)
   } finally {
@@ -109,8 +120,13 @@ function toggleGroup(group: string) {
   expandedGroup.value = expandedGroup.value === group ? null : group
 }
 
-onMounted(() => {
-  loadParams()
+onMounted(async () => {
+  await loadParams()
+  // The cache-backed GET returns whatever the last fetch stored, which may be empty
+  // or partial. Pull the full set from the vehicle when it isn't already complete.
+  if (loadedCount.value === 0 || isIncomplete.value) {
+    refreshFromVehicle()
+  }
 })
 </script>
 
@@ -147,8 +163,11 @@ onMounted(() => {
 
       <!-- View mode + count -->
       <div class="flex items-center justify-between text-xs text-drone-muted">
-        <span>
-          {{ filteredCount }} / {{ Object.keys(allParams).length }} params
+        <span v-if="isIncomplete" class="text-drone-warning">
+          {{ loadedCount }} of {{ totalCount }} loaded — incomplete, tap Refresh
+        </span>
+        <span v-else>
+          {{ filteredCount }} / {{ loadedCount }} params
         </span>
         <div class="flex gap-2">
           <button

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
@@ -55,6 +54,11 @@ class ParamService:
             try:
                 data = json.loads(self._cache_path.read_text())
                 self._params = data.get("params", {})
+                # Param types are cached so writes use the correct MAV_PARAM_TYPE even
+                # on a cache-only start (before any live fetch_all populates them).
+                self._param_types = {
+                    k: int(v) for k, v in data.get("param_types", {}).items()
+                }
                 self._total_count = data.get("count", len(self._params))
                 logger.info("Loaded %d cached params", len(self._params))
                 return True
@@ -66,7 +70,11 @@ class ParamService:
         """Save current params to disk cache."""
         try:
             self._cache_path.parent.mkdir(parents=True, exist_ok=True)
-            data = {"params": self._params, "count": self._total_count}
+            data = {
+                "params": self._params,
+                "count": self._total_count,
+                "param_types": self._param_types,
+            }
             self._cache_path.write_text(json.dumps(data))
             logger.info("Saved %d params to cache", len(self._params))
         except Exception:
@@ -89,121 +97,164 @@ class ParamService:
         return self._metadata.get(name, {})
 
     async def fetch_all(self) -> dict[str, float]:
-        """Fetch all parameters from vehicle."""
+        """Fetch all parameters from the vehicle.
+
+        Reads PARAM_VALUE through the shared receive loop (`subscribe`) rather than a
+        competing `recv_match`, which would race the receive loop and drop messages.
+        Tracks params by index so any gaps left by the bulk stream are re-requested
+        individually, mirroring the mission-download gap-fill pattern.
+        """
         conn = self.mav.connection
         if conn is None:
             raise ConnectionError("Not connected")
 
         self._loading = True
         logger.info("Fetching all parameters...")
+        try:
+            params: dict[str, float] = {}
+            param_types: dict[str, int] = {}
+            received_idx: set[int] = set()
+            total_count = 0
 
-        # Request all params
-        conn.mav.param_request_list_send(
-            conn.target_system, conn.target_component,
-        )
-
-        params: dict[str, float] = {}
-        param_types: dict[str, int] = {}
-        total_count = 0
-        last_recv = time.time()
-        loop = asyncio.get_event_loop()
-
-        while True:
-            msg = await loop.run_in_executor(
-                None,
-                lambda: conn.recv_match(type="PARAM_VALUE", blocking=True, timeout=1.0),
-            )
-
-            if msg is not None:
+            def record(msg) -> None:
                 name = msg.param_id.rstrip("\x00")
                 params[name] = msg.param_value
                 param_types[name] = msg.param_type
-                total_count = msg.param_count
-                last_recv = time.time()
+                # 65535 marks an "unknown index" reply; don't treat it as a real slot.
+                if msg.param_index != 65535:
+                    received_idx.add(msg.param_index)
 
-                # Log progress every 100 params
-                if len(params) % 100 == 0:
-                    logger.info("Received %d/%d params", len(params), total_count)
-            else:
-                # Check for timeout
-                if time.time() - last_recv > 5.0:
-                    break
+            with self.mav.subscribe(["PARAM_VALUE"]) as sub:
+                conn.mav.param_request_list_send(
+                    conn.target_system, conn.target_component,
+                )
 
-            # Check if we got all params
-            if total_count > 0 and len(params) >= total_count:
-                break
+                # Bulk phase: drain the stream until it goes idle or we have them all.
+                deadline = time.time() + PROTOCOL_TIMEOUT
+                while time.time() < deadline:
+                    msg = await sub.get(3.0)
+                    if msg is None:
+                        break  # stream went idle
+                    record(msg)
+                    if msg.param_count:
+                        total_count = msg.param_count
+                    if len(params) % 100 == 0:
+                        logger.info("Received %d/%d params", len(params), total_count)
+                    if total_count and len(received_idx) >= total_count:
+                        break
 
-        self._params = params
-        self._param_types = param_types
-        self._total_count = total_count
-        self._loading = False
+                # Gap-fill phase: re-request any indices the bulk stream dropped.
+                if total_count:
+                    missing = [i for i in range(total_count) if i not in received_idx]
+                    if missing:
+                        logger.info("Gap-filling %d missing params", len(missing))
+                    for idx in missing:
+                        def send_read(i=idx):
+                            conn.mav.param_request_read_send(
+                                conn.target_system, conn.target_component, b"", i,
+                            )
 
-        logger.info("Received %d/%d params", len(params), total_count)
-        self.save_cache()
-        return params
+                        msg = await sub.request_until(
+                            send_read, ("PARAM_VALUE",),
+                            match=lambda m, i=idx: m.param_index == i,
+                            timeout=SINGLE_PARAM_TIMEOUT,
+                        )
+                        if msg is None:
+                            logger.warning("Param index %d did not arrive", idx)
+                            continue
+                        record(msg)
+
+            # Merge rather than replace so a partial refresh never drops known params.
+            self._params.update(params)
+            self._param_types.update(param_types)
+            if total_count:
+                self._total_count = total_count
+            elif not self._total_count:
+                self._total_count = len(self._params)
+
+            logger.info("Now have %d/%d params", len(self._params), self._total_count)
+            self.save_cache()
+            return self._params
+        finally:
+            self._loading = False
 
     async def get_param(self, name: str) -> float:
-        """Get a single parameter value from vehicle."""
+        """Get a single parameter value from the vehicle."""
         conn = self.mav.connection
         if conn is None:
             raise ConnectionError("Not connected")
 
-        conn.mav.param_request_read_send(
-            conn.target_system, conn.target_component,
-            name.encode("utf-8"),
-            -1,  # Use param_id, not index
-        )
+        with self.mav.subscribe(["PARAM_VALUE"]) as sub:
+            def send_read():
+                conn.mav.param_request_read_send(
+                    conn.target_system, conn.target_component,
+                    name.encode("utf-8"),
+                    -1,  # Use param_id, not index
+                )
 
-        loop = asyncio.get_event_loop()
-        deadline = time.time() + SINGLE_PARAM_TIMEOUT
-
-        while time.time() < deadline:
-            msg = await loop.run_in_executor(
-                None,
-                lambda: conn.recv_match(type="PARAM_VALUE", blocking=True, timeout=0.5),
+            msg = await sub.request_until(
+                send_read, ("PARAM_VALUE",),
+                match=lambda m: m.param_id.rstrip("\x00") == name,
+                timeout=SINGLE_PARAM_TIMEOUT,
             )
-            if msg is not None and msg.param_id.rstrip("\x00") == name:
-                value = msg.param_value
-                self._params[name] = value
-                return value
 
-        raise TimeoutError(f"Timeout reading param {name}")
+        if msg is None:
+            raise TimeoutError(f"Timeout reading param {name}")
+
+        value = msg.param_value
+        self._params[name] = value
+        self._param_types[name] = msg.param_type
+        return value
 
     async def set_param(self, name: str, value: float) -> float:
-        """Set a parameter value on vehicle. Returns confirmed value."""
+        """Set a parameter value on the vehicle. Returns the confirmed value.
+
+        Retransmits the set until the vehicle echoes back the *new* value (ArduPilot
+        occasionally ignores a single set, and a streamed echo of the old value must not
+        be mistaken for confirmation).
+        """
         conn = self.mav.connection
         if conn is None:
             raise ConnectionError("Not connected")
 
-        # Determine param type
+        # Determine param type; falls back to REAL32 only if the type is truly unknown.
         param_type = self._param_types.get(
             name, mavutil.mavlink.MAV_PARAM_TYPE_REAL32
         )
 
-        conn.mav.param_set_send(
-            conn.target_system, conn.target_component,
-            name.encode("utf-8"),
-            value,
-            param_type,
-        )
+        # Accept the echo only when it matches the requested value (float32 tolerance).
+        tol = max(1e-4, abs(value) * 1e-4)
 
-        # Wait for confirmation PARAM_VALUE
-        loop = asyncio.get_event_loop()
-        deadline = time.time() + SINGLE_PARAM_TIMEOUT
-
-        while time.time() < deadline:
-            msg = await loop.run_in_executor(
-                None,
-                lambda: conn.recv_match(type="PARAM_VALUE", blocking=True, timeout=0.5),
+        def is_confirmed(m) -> bool:
+            return (
+                m.param_id.rstrip("\x00") == name
+                and abs(m.param_value - value) <= tol
             )
-            if msg is not None and msg.param_id.rstrip("\x00") == name:
-                confirmed = msg.param_value
-                self._params[name] = confirmed
-                self.save_cache()
-                logger.info("Set %s = %s (confirmed: %s)", name, value, confirmed)
-                return confirmed
 
-        raise TimeoutError(f"Timeout confirming param {name}")
+        with self.mav.subscribe(["PARAM_VALUE"]) as sub:
+            def send_set():
+                conn.mav.param_set_send(
+                    conn.target_system, conn.target_component,
+                    name.encode("utf-8"),
+                    value,
+                    param_type,
+                )
+
+            msg = await sub.request_until(
+                send_set, ("PARAM_VALUE",),
+                match=is_confirmed,
+                timeout=SINGLE_PARAM_TIMEOUT,
+            )
+
+        if msg is None:
+            raise TimeoutError(f"Timeout confirming param {name}")
+
+        confirmed = msg.param_value
+        self._params[name] = confirmed
+        self._param_types[name] = msg.param_type
+        self.save_cache()
+        logger.info("Set %s = %s (confirmed: %s)", name, value, confirmed)
+        return confirmed
 
     def search(self, query: str) -> dict[str, float]:
         """Search params by name substring (case-insensitive)."""

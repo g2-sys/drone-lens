@@ -39,9 +39,12 @@ async def get_all_params():
         # Try loading cache
         svc.load_cache()
         params = svc.params
+    count = len(params)
+    total = svc.total_count
     return {
-        "count": len(params),
-        "total": svc.total_count,
+        "count": count,
+        "total": total,
+        "complete": total > 0 and count >= total,
         "loading": svc.is_loading,
         "params": {k: {"value": v, "meta": svc.get_metadata(k)} for k, v in sorted(params.items())},
     }
@@ -53,10 +56,13 @@ async def refresh_params():
     svc = _get_service()
     try:
         params = await svc.fetch_all()
+        count = len(params)
+        total = svc.total_count
         return {
             "status": "ok",
-            "count": len(params),
-            "total": svc.total_count,
+            "count": count,
+            "total": total,
+            "complete": total > 0 and count >= total,
         }
     except (ConnectionError, TimeoutError) as e:
         raise HTTPException(status_code=503, detail=str(e))
