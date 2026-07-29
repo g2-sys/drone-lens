@@ -2,9 +2,17 @@
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useApi } from '@/composables/useApi'
 import { useToast } from '@/composables/useToast'
+import { useBattery } from '@/composables/useBattery'
 
 const api = useApi()
 const toast = useToast()
+
+// Battery voltage-bar max override (blank = auto-track peak).
+const { overrideMax, peakVoltage, setOverrideMax } = useBattery()
+function onOverrideInput(e: Event) {
+  const raw = (e.target as HTMLInputElement).value.trim()
+  setOverrideMax(raw === '' ? null : Number(raw))
+}
 
 interface CalStatus {
   cal_type: string
@@ -164,6 +172,18 @@ onUnmounted(() => { stopPolling(); ws?.close() })
         <h2 class="text-sm font-bold text-drone-text mb-1">Compass</h2>
         <p class="text-xs text-drone-muted mb-3">Rotate vehicle to calibrate magnetometer</p>
         <button class="w-full py-2 rounded-lg text-xs font-bold bg-blue-500/20 text-blue-400 border border-blue-500/50" @click="startCompassCal">Start Compass Cal</button>
+      </div>
+      <div class="bg-drone-surface border border-drone-border rounded-lg p-4">
+        <h2 class="text-sm font-bold text-drone-text mb-1">Battery</h2>
+        <p class="text-xs text-drone-muted mb-3">Max voltage for the top-bar battery gauge</p>
+        <label class="text-xs text-drone-muted block mb-1">Max Voltage (V)</label>
+        <input
+          type="number" step="0.1" min="3" max="60" placeholder="Auto"
+          :value="overrideMax ?? ''"
+          class="w-full bg-drone-bg border border-drone-border rounded px-2 py-1.5 text-xs text-drone-text"
+          @input="onOverrideInput"
+        />
+        <p class="text-[10px] text-drone-muted mt-1">Blank = auto-track peak (currently {{ peakVoltage.toFixed(1) }} V)</p>
       </div>
     </div>
 

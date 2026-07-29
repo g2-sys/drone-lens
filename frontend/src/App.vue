@@ -5,6 +5,7 @@ import { useWebSocket } from '@/composables/useWebSocket'
 import { updateTelemetry, setLinkLatency, useTelemetry } from '@/composables/useTelemetry'
 import { useTheme } from '@/composables/useTheme'
 import ToastContainer from '@/components/controls/ToastContainer.vue'
+import BatteryBar from '@/components/BatteryBar.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -71,11 +72,7 @@ function navigateTo(name: string) {
         >
           {{ telemetry.mode }}
         </span>
-        <span v-if="telemetry.remaining >= 0" class="flex items-center gap-1">
-          <span :class="telemetry.remaining < 20 ? 'text-drone-danger' : telemetry.remaining < 40 ? 'text-drone-warning' : 'text-drone-success'">
-            {{ telemetry.remaining }}%
-          </span>
-        </span>
+        <BatteryBar />
         <span class="text-drone-muted">
           {{ telemetry.satellites }}sat
         </span>
