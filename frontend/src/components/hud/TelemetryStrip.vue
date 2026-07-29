@@ -11,6 +11,8 @@ interface Metric {
   unit?: string
   sub?: () => string
   color?: () => string
+  // Two equally-prominent readings shown side by side instead of value/sub.
+  split?: { label: string; value: () => string; unit?: string }[]
 }
 
 function fmtTime(s: number): string {
@@ -51,8 +53,11 @@ const catalog: Metric[] = [
   { id: 'battPct', label: 'Batt', unit: 'V', color: batteryColor,
     value: () => t.voltage.toFixed(1),
     sub: () => `${t.remaining >= 0 ? t.remaining + '%' : '--'} ${t.current.toFixed(1)}A` },
-  { id: 'power', label: 'Drone Pwr', unit: 'W', value: () => (t.voltage * t.current).toFixed(0) },
-  { id: 'jetsonPower', label: 'Jetson', unit: 'W', value: () => t.jetsonPower.toFixed(1) },
+  { id: 'power', label: 'Power', unit: 'W', value: () => (t.voltage * t.current).toFixed(0),
+    split: [
+      { label: 'Drone', unit: 'W', value: () => (t.voltage * t.current).toFixed(0) },
+      { label: 'Jetson', unit: 'W', value: () => t.jetsonPower.toFixed(1) },
+    ] },
   { id: 'current', label: 'Current', unit: 'A', value: () => t.current.toFixed(1) },
   { id: 'gps', label: 'GPS', color: gpsColor, value: () => t.gpsStatus,
     sub: () => `${t.satellites}sat HDOP${t.hdop.toFixed(1)}` },
@@ -70,12 +75,31 @@ function metric(id: string): Metric {
 }
 
 const DEFAULTS = ['alt', 'gndSpeed', 'battPct', 'gps']
+// Migrate the removed 'jetsonPower' metric onto 'power' (now shows Jetson watts
+// on its sub-line). If 'power' is already in the layout, the freed slot falls
+// back to 'current' so the four slots stay distinct.
+function migrate(arr: string[]): string[] {
+  const out = arr.map((id) => (id === 'jetsonPower' ? 'power' : id))
+  if (out.filter((id) => id === 'power').length > 1) {
+    const dupe = out.lastIndexOf('power')
+    out[dupe] = out.includes('current') ? 'throttle' : 'current'
+  }
+  return out
+}
 function loadSelected(): string[] {
   try {
     const raw = localStorage.getItem('telemetry_slots')
     if (raw) {
       const arr = JSON.parse(raw)
-      if (Array.isArray(arr) && arr.length === 4 && arr.every((id) => byId[id])) return arr
+      if (Array.isArray(arr) && arr.length === 4) {
+        const migrated = migrate(arr)
+        if (migrated.every((id) => byId[id])) {
+          if (JSON.stringify(migrated) !== raw) {
+            localStorage.setItem('telemetry_slots', JSON.stringify(migrated))
+          }
+          return migrated
+        }
+      }
     }
   } catch {
     // ignore malformed storage
@@ -110,12 +134,24 @@ function choose(id: string) {
       @click="openPicker(i)"
     >
       <div class="text-[10px] text-drone-muted uppercase tracking-wider truncate">{{ m.label }}</div>
-      <div class="text-sm font-bold font-mono truncate" :class="m.color ? m.color() : 'text-drone-text'">
-        {{ m.value() }}<span v-if="m.unit" class="text-[10px] text-drone-muted">{{ m.unit }}</span>
-      </div>
-      <div class="text-[10px] text-drone-muted font-mono truncate min-h-[13px]">
-        {{ m.sub ? m.sub() : '' }}
-      </div>
+      <template v-if="m.split">
+        <div class="flex items-start justify-center gap-1.5">
+          <div v-for="(s, si) in m.split" :key="si" class="min-w-0 flex-1">
+            <div class="text-sm font-bold font-mono text-drone-text truncate">
+              {{ s.value() }}<span v-if="s.unit" class="text-[10px] text-drone-muted">{{ s.unit }}</span>
+            </div>
+            <div class="text-[9px] text-drone-muted uppercase tracking-wide truncate">{{ s.label }}</div>
+          </div>
+        </div>
+      </template>
+      <template v-else>
+        <div class="text-sm font-bold font-mono truncate" :class="m.color ? m.color() : 'text-drone-text'">
+          {{ m.value() }}<span v-if="m.unit" class="text-[10px] text-drone-muted">{{ m.unit }}</span>
+        </div>
+        <div class="text-[10px] text-drone-muted font-mono truncate min-h-[13px]">
+          {{ m.sub ? m.sub() : '' }}
+        </div>
+      </template>
     </button>
   </div>
 
@@ -153,7 +189,10 @@ function choose(id: string) {
             @click="choose(m.id)"
           >
             <div class="text-xs font-bold text-drone-text">{{ m.label }}</div>
-            <div class="text-[10px] text-drone-muted font-mono truncate">{{ m.value() }}{{ m.unit || '' }}</div>
+            <div class="text-[10px] text-drone-muted font-mono truncate">
+              <template v-if="m.split">{{ m.split.map((s) => `${s.label} ${s.value()}${s.unit || ''}`).join(' · ') }}</template>
+              <template v-else>{{ m.value() }}{{ m.unit || '' }}</template>
+            </div>
           </button>
         </div>
       </div>
