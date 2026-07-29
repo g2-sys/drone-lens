@@ -21,6 +21,9 @@ function blank(): Record<FlyEl, Box> {
   }
 }
 
+// Only `scale` (set via the Settings sliders) persists across restarts. Drag
+// positions (x/y) are intentionally NOT restored so overlays return to their
+// default layout on every restart — `seed()` re-applies the defaults.
 function load(): Record<FlyEl, Box> {
   const base = blank()
   try {
@@ -28,7 +31,7 @@ function load(): Record<FlyEl, Box> {
     if (raw) {
       const saved = JSON.parse(raw)
       for (const k of ['hud', 'preview', 'gimbal'] as FlyEl[]) {
-        if (saved[k]) Object.assign(base[k], saved[k])
+        if (saved[k] && Number.isFinite(saved[k].scale)) base[k].scale = saved[k].scale
       }
     }
   } catch {
