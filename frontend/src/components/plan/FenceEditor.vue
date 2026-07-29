@@ -14,7 +14,7 @@ const telemetry = useTelemetry()
 const { fenceZones, clearAll, showEraseConfirm } = usePlan()
 
 // Drawing state (local to the editor)
-const tool = ref<'polygon' | 'circle' | null>(null)
+const tool = ref<'polygon' | 'circle' | null>('polygon')
 const drawInclusion = ref(true)
 const circleRadius = ref(100)
 const working = ref<Vertex[]>([])

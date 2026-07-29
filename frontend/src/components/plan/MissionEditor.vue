@@ -23,6 +23,30 @@ const defaultAlt = ref(30)
 const editingIndex = ref<number | null>(null)
 const editAlt = ref(30)
 
+const ALT_MIN = 5
+const ALT_MAX = 500
+const ALT_STEP = 5
+function stepAlt(delta: number) {
+  const v = (defaultAlt.value || 0) + delta
+  defaultAlt.value = Math.min(ALT_MAX, Math.max(ALT_MIN, v))
+}
+
+// Press-and-hold to change altitude continuously: one step immediately, then
+// repeat after a short delay.
+let holdDelay: ReturnType<typeof setTimeout> | null = null
+let holdTimer: ReturnType<typeof setInterval> | null = null
+function startHold(delta: number) {
+  stopHold()
+  stepAlt(delta)
+  holdDelay = setTimeout(() => {
+    holdTimer = setInterval(() => stepAlt(delta), 90)
+  }, 350)
+}
+function stopHold() {
+  if (holdDelay) { clearTimeout(holdDelay); holdDelay = null }
+  if (holdTimer) { clearInterval(holdTimer); holdTimer = null }
+}
+
 const FALLBACK_COMMANDS = ['WAYPOINT', 'TAKEOFF', 'LAND', 'RTL', 'LOITER']
 const PREFERRED_ORDER = ['TAKEOFF', 'WAYPOINT', 'LOITER', 'RTL', 'LAND']
 const commandOptions = ref<string[]>([...FALLBACK_COMMANDS])
@@ -210,6 +234,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  stopHold()
   props.map.off('click', onMapClick)
   waypointMarkers.forEach(m => m.remove())
   waypointMarkers = []
@@ -240,14 +265,32 @@ onUnmounted(() => {
     </div>
 
     <!-- Default altitude control -->
-    <div class="absolute top-3 right-3 z-[1000] bg-drone-surface/90 border border-drone-border rounded-lg px-3 py-1.5 flex items-center gap-2 text-xs">
-      <span class="text-drone-muted">Alt:</span>
-      <input
-        v-model.number="defaultAlt"
-        type="number" min="5" max="500"
-        class="w-14 bg-drone-bg border border-drone-border rounded px-1 py-0.5 text-center text-drone-text"
-      />
-      <span class="text-drone-muted">m</span>
+    <div class="absolute top-3 right-3 z-[1000] bg-drone-surface/90 border border-drone-border rounded-2xl px-3 py-2.5 flex flex-col items-center gap-1.5 shadow-lg">
+      <span class="text-[10px] font-bold uppercase tracking-wide text-drone-muted">Altitude</span>
+      <div class="flex items-center gap-2.5">
+        <button
+          class="w-11 h-11 rounded-full bg-drone-bg border border-drone-border text-drone-text text-2xl font-bold flex items-center justify-center active:bg-drone-accent/30 disabled:opacity-40 touch-none select-none"
+          :disabled="defaultAlt <= ALT_MIN"
+          aria-label="Lower altitude"
+          @pointerdown.prevent="startHold(-ALT_STEP)"
+          @pointerup="stopHold" @pointerleave="stopHold" @pointercancel="stopHold"
+        >−</button>
+        <div class="flex items-baseline gap-0.5 w-[72px] justify-center">
+          <input
+            v-model.number="defaultAlt"
+            type="number" :min="ALT_MIN" :max="ALT_MAX"
+            class="w-12 bg-transparent text-center text-2xl font-bold text-drone-text focus:outline-none appearance-none [-moz-appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:m-0"
+          />
+          <span class="text-xs text-drone-muted">m</span>
+        </div>
+        <button
+          class="w-11 h-11 rounded-full bg-drone-bg border border-drone-border text-drone-text text-2xl font-bold flex items-center justify-center active:bg-drone-accent/30 disabled:opacity-40 touch-none select-none"
+          :disabled="defaultAlt >= ALT_MAX"
+          aria-label="Raise altitude"
+          @pointerdown.prevent="startHold(ALT_STEP)"
+          @pointerup="stopHold" @pointerleave="stopHold" @pointercancel="stopHold"
+        >+</button>
+      </div>
     </div>
 
     <!-- Command list panel -->
