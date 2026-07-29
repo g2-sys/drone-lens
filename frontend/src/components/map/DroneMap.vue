@@ -24,6 +24,13 @@ let userHasPanned = false
 let panTimeout: ReturnType<typeof setTimeout> | null = null
 let zoomControl: L.Control.Zoom | null = null
 let resizeObserver: ResizeObserver | null = null
+// Preserve the visible area across a primary<->preview swap. Going to the preview
+// we fit the captured extent (zoom out); going back to primary we restore the exact
+// full-screen zoom so it zooms in by the same amount (fitBounds alone drifts out a
+// little each round-trip from integer-zoom rounding + aspect-ratio differences).
+let primaryZoom = 17
+let pendingFit: { bounds: L.LatLngBounds } | { zoom: number } | null = null
+let refitTimer: ReturnType<typeof setTimeout> | null = null
 
 const MAX_TRAIL_POINTS = 500
 
@@ -182,7 +189,11 @@ watch(
 watch(
   () => props.showZoom,
   (show) => {
-    if (!map || !zoomControl) return
+    if (!map) return
+    // Snapshot the current visible extent so it can be restored at the new
+    // container size (Leaflet still reports the old size until invalidateSize).
+    pendingBounds = map.getBounds()
+    if (!zoomControl) return
     if (show) zoomControl.addTo(map)
     else zoomControl.remove()
   },
@@ -194,13 +205,31 @@ onMounted(() => {
   // Leaflet needs invalidateSize() whenever its container is resized, e.g. when
   // the map is swapped between the full-screen view and the corner preview.
   if (mapContainer.value) {
-    resizeObserver = new ResizeObserver(() => map?.invalidateSize())
+    resizeObserver = new ResizeObserver(() => {
+      if (!map) return
+      map.invalidateSize()
+      // After a swap, re-fit the captured extent so the same total area stays
+      // visible in the new box. Debounced so the fit runs once the container has
+      // settled at its FINAL size — otherwise a later resize tick would expand the
+      // view again and the primary direction wouldn't zoom back in. Plain resizes
+      // (no pendingBounds) just re-measure.
+      if (!pendingBounds) return
+      if (refitTimer) clearTimeout(refitTimer)
+      refitTimer = setTimeout(() => {
+        refitTimer = null
+        if (!map || !pendingBounds) return
+        map.invalidateSize()
+        map.fitBounds(pendingBounds, { animate: false })
+        pendingBounds = null
+      }, 150)
+    })
     resizeObserver.observe(mapContainer.value)
   }
 })
 
 onUnmounted(() => {
   if (panTimeout) clearTimeout(panTimeout)
+  if (refitTimer) clearTimeout(refitTimer)
   resizeObserver?.disconnect()
   resizeObserver = null
   map?.remove()

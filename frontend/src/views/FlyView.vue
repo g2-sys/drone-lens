@@ -78,7 +78,7 @@ onMounted(async () => {
   const W = va.clientWidth
   const H = va.clientHeight
   // Seed default positions (top-left px) only when nothing is stored yet.
-  seed('hud', 8, 8)
+  seed('hud', 8, 28)
   seed('preview', 16, Math.max(8, H - 168 - 16))
   const g = gimbalEl.value?.getBoundingClientRect()
   const gw = g?.width || 165
