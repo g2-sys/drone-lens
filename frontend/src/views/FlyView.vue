@@ -9,6 +9,7 @@ import AttitudeIndicator from '@/components/hud/AttitudeIndicator.vue'
 import CompassRing from '@/components/hud/CompassRing.vue'
 import TelemetryStrip from '@/components/hud/TelemetryStrip.vue'
 import ModeSelector from '@/components/controls/ModeSelector.vue'
+import ArmToggle from '@/components/controls/ArmToggle.vue'
 import MessagesPanel from '@/components/controls/MessagesPanel.vue'
 import VideoPanel from '@/components/video/VideoPanel.vue'
 import GimbalJoystick from '@/components/video/GimbalJoystick.vue'
@@ -16,7 +17,6 @@ import GimbalJoystick from '@/components/video/GimbalJoystick.vue'
 const telemetry = useTelemetry()
 const api = useApi()
 const toast = useToast()
-const showArmConfirm = ref(false)
 const showHud = ref(true)
 
 // Draggable + scalable overlays (HUD / preview / gimbal), persisted.
@@ -101,29 +101,6 @@ function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60)
   const s = Math.floor(seconds % 60)
   return `${m}:${s.toString().padStart(2, '0')}`
-}
-
-async function handleArm() {
-  if (telemetry.armed) {
-    try {
-      await api.disarm()
-      toast.success('Vehicle disarmed')
-    } catch (e: any) {
-      toast.error(`Disarm failed: ${e.message}`)
-    }
-  } else {
-    showArmConfirm.value = true
-  }
-}
-
-async function confirmArm() {
-  showArmConfirm.value = false
-  try {
-    await api.arm()
-    toast.success('Vehicle armed')
-  } catch (e: any) {
-    toast.error(`Arm failed: ${e.message}`)
-  }
 }
 
 async function handleRtl() {
@@ -266,16 +243,11 @@ async function handleLand() {
 
     <!-- Action bar -->
     <div class="flex items-center gap-2 px-3 py-2 bg-drone-surface border-t border-drone-border shrink-0">
-      <!-- ARM / DISARM -->
-      <button
-        class="py-2 px-4 rounded-lg text-sm font-bold transition-colors"
-        :class="telemetry.armed
-          ? 'bg-drone-danger/20 text-drone-danger border border-drone-danger/50'
-          : 'bg-drone-success/20 text-drone-success border border-drone-success/50'"
-        @click="handleArm"
-      >
-        {{ telemetry.armed ? 'DISARM' : 'ARM' }}
-      </button>
+      <!-- ARM / DISARM slide toggle -->
+      <ArmToggle />
+
+      <!-- Spacer -->
+      <div class="flex-1" />
 
       <!-- Mode selector -->
       <ModeSelector />
@@ -291,9 +263,6 @@ async function handleLand() {
           class="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-drone-danger border border-drone-surface"
         />
       </button>
-
-      <!-- Spacer -->
-      <div class="flex-1" />
 
       <!-- RTL -->
       <button
@@ -314,30 +283,5 @@ async function handleLand() {
 
     <!-- Live ArduPilot messages panel -->
     <MessagesPanel :open="showMessages" @close="showMessages = false" />
-
-    <!-- Arm confirmation dialog -->
-    <Teleport to="body">
-      <div v-if="showArmConfirm" class="fixed inset-0 bg-black/60 flex items-center justify-center z-[9998]">
-        <div class="bg-drone-surface rounded-xl p-6 mx-4 max-w-sm border border-drone-border shadow-2xl">
-          <h3 class="text-lg font-bold mb-2">Confirm Arm</h3>
-          <p class="text-sm text-drone-muted mb-1">Are you sure you want to arm the vehicle?</p>
-          <p class="text-xs text-drone-warning mb-4">Ensure area is clear and props are safe.</p>
-          <div class="flex gap-3">
-            <button
-              class="flex-1 py-2.5 rounded-lg bg-drone-border text-drone-text text-sm"
-              @click="showArmConfirm = false"
-            >
-              Cancel
-            </button>
-            <button
-              class="flex-1 py-2.5 rounded-lg bg-drone-danger text-white font-bold text-sm"
-              @click="confirmArm"
-            >
-              ARM
-            </button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
   </div>
 </template>
