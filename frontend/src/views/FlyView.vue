@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, watch, onUnmounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useTelemetry } from '@/composables/useTelemetry'
 import { useApi } from '@/composables/useApi'
 import { useToast } from '@/composables/useToast'
+import { useFlyLayout } from '@/composables/useFlyLayout'
 import DroneMap from '@/components/map/DroneMap.vue'
 import AttitudeIndicator from '@/components/hud/AttitudeIndicator.vue'
 import CompassRing from '@/components/hud/CompassRing.vue'
@@ -17,6 +18,49 @@ const api = useApi()
 const toast = useToast()
 const showArmConfirm = ref(false)
 const showHud = ref(true)
+
+// Draggable + scalable overlays (HUD / preview / gimbal), persisted.
+const { layout, styleFor, pointerDown, seed } = useFlyLayout()
+const viewArea = ref<HTMLElement | null>(null)
+const gimbalEl = ref<HTMLElement | null>(null)
+
+// Preview: tap swaps to primary; press-hold + drag moves it.
+function onPreviewPointer(view: View, ev: PointerEvent) {
+  if (primaryView.value === view) return
+  pointerDown('preview', ev, () => { primaryView.value = view })
+}
+// Gimbal: drag only from non-functional areas (stick + buttons are [data-nodrag]).
+function onGimbalPointer(ev: PointerEvent) {
+  if ((ev.target as HTMLElement).closest('[data-nodrag]')) return
+  pointerDown('gimbal', ev)
+}
+
+// nipplejs caches its center at creation → recreate the stick after the gimbal
+// panel settles from a move/scale.
+const gimbalTick = ref(0)
+let gimbalTimer: ReturnType<typeof setTimeout> | null = null
+watch(
+  () => [layout.gimbal.x, layout.gimbal.y, layout.gimbal.scale],
+  () => {
+    if (gimbalTimer) clearTimeout(gimbalTimer)
+    gimbalTimer = setTimeout(() => { gimbalTick.value++ }, 150)
+  },
+)
+
+onMounted(async () => {
+  await nextTick()
+  const va = viewArea.value
+  if (!va) return
+  const W = va.clientWidth
+  const H = va.clientHeight
+  // Seed default positions (top-left px) only when nothing is stored yet.
+  seed('hud', 8, 8)
+  seed('preview', 16, Math.max(8, H - 168 - 16))
+  const g = gimbalEl.value?.getBoundingClientRect()
+  const gw = g?.width || 165
+  const gh = g?.height || 315
+  seed('gimbal', Math.max(8, W - gw - 16), Math.max(8, H - gh - 16))
+})
 
 // ArduPilot messages panel. The MSG button shows a red dot while a warning or
 // worse (severity <= 4) has been seen recently; it clears when none arrive for
@@ -35,27 +79,23 @@ watch(
     }
   },
 )
-function openMessages() {
-  showMessages.value = true
+function toggleMessages() {
+  showMessages.value = !showMessages.value
 }
 onUnmounted(() => {
   if (warnTimer) clearTimeout(warnTimer)
 })
 
-// Which view fills the screen. The other shrinks into the lower-left squircle
-// preview. The video feed is always the default primary view on load.
+// Which view fills the screen. The other becomes the draggable preview squircle.
+// The video feed is the default primary on load. Both layers stay mounted (only
+// classes/position change) so video keeps streaming as a preview.
 type View = 'video' | 'map'
 const primaryView = ref<View>('video')
 
-// Class list for a view layer: full-screen when primary, corner squircle
-// preview (tap to make primary) when secondary. Both layers stay mounted at
-// all times — we only swap classes — so the video keeps streaming while it is
-// the preview and nothing re-initializes on a swap.
-function layerClass(view: View): string {
-  const base = 'absolute overflow-hidden'
-  if (primaryView.value === view) return `${base} inset-0`
-  return `${base} bottom-4 left-4 w-[216px] h-[168px] z-[1100] rounded-[1.75rem] border-2 border-white/30 shadow-2xl cursor-pointer active:scale-95 transition-transform`
-}
+const PRIMARY_CLASS = 'absolute inset-0 overflow-hidden'
+// Squircle look + fixed intrinsic size; position + scale come from styleFor('preview').
+const PREVIEW_CLASS =
+  'absolute z-[1100] w-[216px] h-[168px] overflow-hidden rounded-[1.75rem] border-2 border-white/30 shadow-2xl cursor-pointer'
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -111,11 +151,13 @@ async function handleLand() {
          One fills the screen, the other becomes a tappable lower-left squircle.
          Both layers stay mounted (class swap only) so the video keeps streaming
          while it is the preview and nothing re-initializes on a swap. -->
-    <div class="flex-1 relative overflow-hidden bg-black">
+    <div ref="viewArea" class="flex-1 relative overflow-hidden bg-black">
       <!-- Video layer -->
       <div
-        :class="layerClass('video')"
-        @click="primaryView !== 'video' && (primaryView = 'video')"
+        data-fly-el
+        :class="primaryView === 'video' ? PRIMARY_CLASS : PREVIEW_CLASS"
+        :style="primaryView === 'video' ? undefined : styleFor('preview')"
+        @pointerdown="onPreviewPointer('video', $event)"
       >
         <div class="w-full h-full" :class="{ 'pointer-events-none': primaryView !== 'video' }">
           <VideoPanel />
@@ -124,28 +166,35 @@ async function handleLand() {
 
       <!-- Map layer -->
       <div
-        :class="layerClass('map')"
-        @click="primaryView !== 'map' && (primaryView = 'map')"
+        data-fly-el
+        :class="primaryView === 'map' ? PRIMARY_CLASS : PREVIEW_CLASS"
+        :style="primaryView === 'map' ? undefined : styleFor('preview')"
+        @pointerdown="onPreviewPointer('map', $event)"
       >
         <div class="w-full h-full" :class="{ 'pointer-events-none': primaryView !== 'map' }">
           <DroneMap :show-zoom="primaryView === 'map'" />
         </div>
       </div>
 
-      <!-- HUD overlay (top-left, floating over the primary view) -->
+      <!-- HUD overlay (draggable / scalable) — press anywhere on it to drag -->
       <div
         v-if="showHud"
-        class="absolute top-2 left-2 z-[1000] flex gap-2 pointer-events-none"
+        data-fly-el
+        class="absolute z-[1000] cursor-move"
+        :style="styleFor('hud')"
+        @pointerdown="pointerDown('hud', $event)"
       >
-        <AttitudeIndicator
-          :roll="telemetry.roll"
-          :pitch="telemetry.pitch"
-          :size="100"
-        />
-        <CompassRing
-          :heading="telemetry.heading"
-          :size="100"
-        />
+        <div class="flex gap-2 pointer-events-none">
+          <AttitudeIndicator
+            :roll="telemetry.roll"
+            :pitch="telemetry.pitch"
+            :size="100"
+          />
+          <CompassRing
+            :heading="telemetry.heading"
+            :size="100"
+          />
+        </div>
       </div>
 
       <!-- HUD toggle button (top-right corner) -->
@@ -196,12 +245,17 @@ async function handleLand() {
         </span>
       </div>
 
-      <!-- Gimbal control — a single persistent overlay pinned bottom-right.
-           Rendered once (never v-if'd on primaryView) so its /ws/gimbal socket
-           stays connected and it floats over whichever view is primary. Sized to
-           its content so it only captures touches within its own footprint. -->
-      <div class="absolute bottom-4 right-4 z-[1200] scale-150 origin-bottom-right bg-drone-bg/70 backdrop-blur-sm rounded-2xl border border-drone-border/50 shadow-xl">
-        <GimbalJoystick compact />
+      <!-- Gimbal control — persistent, draggable + scalable overlay. Rendered
+           once so its /ws/gimbal socket stays connected across swaps; the stick
+           re-inits (reinit-key) after a move/scale so its center stays correct. -->
+      <div
+        ref="gimbalEl"
+        data-fly-el
+        class="absolute z-[1200] bg-drone-bg/70 backdrop-blur-sm rounded-2xl border border-drone-border/50 shadow-xl"
+        :style="styleFor('gimbal')"
+        @pointerdown="onGimbalPointer($event)"
+      >
+        <GimbalJoystick compact :reinit-key="gimbalTick" />
       </div>
     </div>
 
@@ -229,7 +283,7 @@ async function handleLand() {
       <!-- Messages -->
       <button
         class="relative py-2 px-3 rounded-lg text-sm font-bold bg-drone-surface border border-drone-border text-drone-text"
-        @click="openMessages"
+        @click="toggleMessages"
       >
         MSG
         <span

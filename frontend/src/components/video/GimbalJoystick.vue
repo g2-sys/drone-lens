@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import nipplejs from 'nipplejs'
 
 const props = withDefaults(defineProps<{
   // Compact layout for the lower-right corner of the Fly view: a smaller stick,
   // zoom +/-, center + look-down, and a live angle readout.
   compact?: boolean
+  // Bumped by the parent after the panel is moved/resized. nipplejs caches the
+  // stick's center at creation, so we recreate the stick on change.
+  reinitKey?: number
 }>(), {
   compact: false,
+  reinitKey: 0,
 })
 
 const stickZone = ref<HTMLElement | null>(null)
@@ -63,6 +67,10 @@ function sendMove() {
 function initJoystick() {
   if (!stickZone.value) return
 
+  // Re-init safe: nipplejs caches the zone position at creation, so drop any
+  // existing instance before recreating (after the panel was moved/scaled).
+  joystick?.destroy()
+
   joystick = nipplejs.create({
     zone: stickZone.value,
     mode: 'static',
@@ -83,6 +91,10 @@ function initJoystick() {
     sendMove()
   })
 }
+
+// Recreate the stick after the parent reports a move/scale so its center tracks
+// the panel's new position/size.
+watch(() => props.reinitKey, () => initJoystick())
 
 function startZoom(direction: number) {
   send('zoom', { direction })
@@ -155,6 +167,7 @@ onUnmounted(() => {
     <!-- Mini stick (unchanged size) -->
     <div
       ref="stickZone"
+      data-nodrag
       class="relative w-[90px] h-[90px] bg-drone-surface/50 rounded-full border border-drone-border/50"
     >
       <div class="absolute inset-0 flex items-center justify-center pointer-events-none"><div class="w-full h-px bg-drone-border/30" /></div>
@@ -164,6 +177,7 @@ onUnmounted(() => {
     <!-- Zoom row (compact) -->
     <div class="flex gap-1 self-stretch">
       <button
+        data-nodrag
         class="flex-1 py-1 rounded-md text-sm font-bold bg-drone-surface border border-drone-border text-drone-text leading-none"
         @mousedown="startZoom(1)" @mouseup="stopZoom" @mouseleave="stopZoom"
         @touchstart.prevent="startZoom(1)" @touchend.prevent="stopZoom"
@@ -171,6 +185,7 @@ onUnmounted(() => {
         +
       </button>
       <button
+        data-nodrag
         class="flex-1 py-1 rounded-md text-sm font-bold bg-drone-surface border border-drone-border text-drone-text leading-none"
         @mousedown="startZoom(-1)" @mouseup="stopZoom" @mouseleave="stopZoom"
         @touchstart.prevent="startZoom(-1)" @touchend.prevent="stopZoom"
@@ -182,6 +197,7 @@ onUnmounted(() => {
     <!-- Action row (compact): center (house) + look-down (arrow down) -->
     <div class="flex gap-1 self-stretch">
       <button
+        data-nodrag
         class="flex-1 py-1 rounded-md bg-drone-surface border border-drone-border text-drone-text flex items-center justify-center"
         title="Center"
         @click="center"
@@ -191,6 +207,7 @@ onUnmounted(() => {
         </svg>
       </button>
       <button
+        data-nodrag
         class="flex-1 py-1 rounded-md bg-drone-surface border border-drone-border text-drone-text flex items-center justify-center"
         title="Look down (nadir)"
         @click="lookDown"

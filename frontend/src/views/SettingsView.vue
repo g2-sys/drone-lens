@@ -3,8 +3,16 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useTelemetry } from '@/composables/useTelemetry'
 import { useApi } from '@/composables/useApi'
 import { useToast } from '@/composables/useToast'
+import { useFlyLayout, type FlyEl } from '@/composables/useFlyLayout'
 import ParamsView from '@/views/ParamsView.vue'
 import CalibrationView from '@/views/CalibrationView.vue'
+
+const { layout: flyLayout, setScale: setFlyScale, SCALE_MIN: flyScaleMin, SCALE_MAX: flyScaleMax } = useFlyLayout()
+const flyEls: { key: FlyEl; label: string }[] = [
+  { key: 'hud', label: 'HUD (attitude + compass)' },
+  { key: 'preview', label: 'Preview window' },
+  { key: 'gimbal', label: 'Gimbal control' },
+]
 
 const telemetry = useTelemetry()
 const api = useApi()
@@ -372,6 +380,23 @@ onMounted(() => {
               class="w-full bg-drone-bg border border-drone-border rounded px-2 py-1.5 text-xs text-drone-text" />
           </div>
           <button class="w-full py-2 rounded-lg text-xs font-bold bg-drone-accent/20 text-drone-accent border border-drone-accent/50" @click="saveDisplaySettings">Save Display Settings</button>
+        </div>
+
+        <div class="bg-drone-surface border border-drone-border rounded-lg p-4 space-y-3">
+          <h2 class="text-sm font-bold text-drone-text">Fly Overlay Sizes</h2>
+          <p class="text-[10px] text-drone-muted">Scale the HUD, preview and gimbal on the Fly page. Drag each by its corner grip to reposition.</p>
+          <div v-for="el in flyEls" :key="el.key">
+            <label class="text-xs text-drone-muted flex items-center justify-between mb-1">
+              <span>{{ el.label }}</span>
+              <span class="font-mono text-drone-text">{{ Math.round(flyLayout[el.key].scale * 100) }}%</span>
+            </label>
+            <input
+              type="range" :min="flyScaleMin[el.key]" :max="flyScaleMax[el.key]" step="0.05"
+              :value="flyLayout[el.key].scale"
+              class="w-full accent-drone-accent"
+              @input="setFlyScale(el.key, +($event.target as HTMLInputElement).value)"
+            />
+          </div>
         </div>
       </template>
 
