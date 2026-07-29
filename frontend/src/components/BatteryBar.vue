@@ -8,7 +8,7 @@ import { useBattery } from '@/composables/useBattery'
 // map (voltage sags fast near empty), a grey marker at BATT_LOW_VOLT, amber within
 // 5% above low, red at/below it.
 const telemetry = useTelemetry()
-const { maxVoltage, critVoltage, lowVoltage, ensureThresholds } = useBattery()
+const { displayVoltage, maxVoltage, critVoltage, lowVoltage, ensureThresholds } = useBattery()
 
 onMounted(ensureThresholds)
 
@@ -34,7 +34,7 @@ const fillPct = computed(() => {
   const crit = critVoltage.value as number
   const low = lowVoltage.value as number
   const max = maxVoltage.value
-  const v = telemetry.voltage
+  const v = displayVoltage.value
   let f: number
   if (v <= crit) f = 0
   else if (v <= low) f = LOW_FRAC * ((v - crit) / (low - crit))
@@ -44,9 +44,10 @@ const fillPct = computed(() => {
 
 const fillColor = computed(() => {
   const low = lowVoltage.value
+  const v = displayVoltage.value
   if (low != null) {
-    if (telemetry.voltage <= low) return 'bg-drone-danger'
-    if (telemetry.voltage <= low * 1.05) return 'bg-drone-warning'
+    if (v <= low) return 'bg-drone-danger'
+    if (v <= low * 1.05) return 'bg-drone-warning'
   }
   return 'bg-drone-success'
 })
@@ -64,7 +65,7 @@ const fillColor = computed(() => {
       <!-- Low-voltage marker -->
       <span class="absolute inset-y-0 w-px bg-drone-muted/70" :style="{ left: LOW_FRAC * 100 + '%' }" />
       <span class="absolute inset-0 flex items-center justify-center text-[9px] font-bold text-drone-text leading-none">
-        {{ telemetry.voltage.toFixed(1) }}V
+        {{ displayVoltage.toFixed(1) }}V
       </span>
     </span>
     <span class="text-drone-muted">{{ maxVoltage.toFixed(1) }}V</span>

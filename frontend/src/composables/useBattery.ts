@@ -13,13 +13,29 @@ const OVERRIDE_KEY = 'battery_max_override'
 
 const telemetry = useTelemetry()
 
-// Session running peak of live voltage — NOT persisted, so a stale/noisy peak
-// never sticks across reloads.
+// Exponential low-pass of live voltage so the bar doesn't jitter with throttle
+// sag. Time-based alpha → robust to dropped/irregular frames; a long gap snaps.
+const DISPLAY_TAU_MS = 10000
+const displayVoltage = ref(0)
+
+// Session running peak of the *smoothed* voltage (transient spikes can't inflate
+// the auto-max). NOT persisted, so a stale/noisy peak never sticks across reloads.
 const peakVoltage = ref(0)
+
+let lastTs = 0
 watch(
   () => telemetry.voltage,
   (v) => {
-    if (typeof v === 'number' && v > peakVoltage.value) peakVoltage.value = v
+    if (typeof v !== 'number' || v <= 0) return // ignore no-data / disconnect
+    const now = performance.now()
+    if (displayVoltage.value <= 0) {
+      displayVoltage.value = v // seed on first valid sample
+    } else {
+      const alpha = 1 - Math.exp(-(now - lastTs) / DISPLAY_TAU_MS)
+      displayVoltage.value += alpha * (v - displayVoltage.value)
+    }
+    lastTs = now
+    if (displayVoltage.value > peakVoltage.value) peakVoltage.value = displayVoltage.value
   },
   { immediate: true },
 )
@@ -99,6 +115,7 @@ function setOverrideMax(v: number | null): void {
 
 export function useBattery() {
   return {
+    displayVoltage,
     peakVoltage,
     overrideMax,
     maxVoltage,
