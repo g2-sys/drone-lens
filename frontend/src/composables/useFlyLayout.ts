@@ -68,6 +68,23 @@ function setScale(key: FlyEl, v: number): void {
   persist()
 }
 
+/**
+ * Re-clamp a positioned element fully inside the view area given its current
+ * rendered size (elW/elH, post-scale) and the parent size (pw/ph). Used on
+ * resize / scale change so an overlay is pushed back on-screen instead of
+ * hanging off an edge. No-op if the element hasn't been positioned yet.
+ */
+function clampPos(key: FlyEl, elW: number, elH: number, pw: number, ph: number): void {
+  if (!positioned(key)) return
+  const x = Math.min(Math.max(0, layout[key].x), Math.max(0, pw - elW))
+  const y = Math.min(Math.max(0, layout[key].y), Math.max(0, ph - elH))
+  if (x !== layout[key].x || y !== layout[key].y) {
+    layout[key].x = Math.round(x)
+    layout[key].y = Math.round(y)
+    persist()
+  }
+}
+
 function styleFor(key: FlyEl): Record<string, string> {
   const b = layout[key]
   const left = Number.isFinite(b.x) ? `${b.x}px` : '8px'
@@ -126,5 +143,5 @@ function pointerDown(key: FlyEl, ev: PointerEvent, onTap?: () => void): void {
 }
 
 export function useFlyLayout() {
-  return { layout, styleFor, pointerDown, setScale, seed, positioned, SCALE_MIN, SCALE_MAX }
+  return { layout, styleFor, pointerDown, setScale, clampPos, seed, positioned, SCALE_MIN, SCALE_MAX }
 }

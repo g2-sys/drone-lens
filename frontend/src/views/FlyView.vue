@@ -20,9 +20,33 @@ const toast = useToast()
 const showHud = ref(true)
 
 // Draggable + scalable overlays (HUD / preview / gimbal), persisted.
-const { layout, styleFor, pointerDown, seed } = useFlyLayout()
+const { layout, styleFor, pointerDown, clampPos, seed } = useFlyLayout()
 const viewArea = ref<HTMLElement | null>(null)
 const gimbalEl = ref<HTMLElement | null>(null)
+const hudEl = ref<HTMLElement | null>(null)
+
+// Keep overlays fully on-screen: re-clamp positions whenever the view area
+// shrinks (resize) or an element's scale grows, so they're pushed back in from
+// the edges instead of hanging off. Sizes are read post-scale from the DOM
+// (preview uses its fixed intrinsic size × scale).
+async function reclampOverlays() {
+  const va = viewArea.value
+  if (!va) return
+  await nextTick()
+  const pw = va.clientWidth
+  const ph = va.clientHeight
+  const g = gimbalEl.value?.getBoundingClientRect()
+  if (g) clampPos('gimbal', g.width, g.height, pw, ph)
+  const h = hudEl.value?.getBoundingClientRect()
+  if (h) clampPos('hud', h.width, h.height, pw, ph)
+  clampPos('preview', 216 * layout.preview.scale, 168 * layout.preview.scale, pw, ph)
+}
+
+let resizeObs: ResizeObserver | null = null
+watch(
+  () => [layout.hud.scale, layout.preview.scale, layout.gimbal.scale],
+  () => reclampOverlays(),
+)
 
 // Preview: tap swaps to primary; press-hold + drag moves it.
 function onPreviewPointer(view: View, ev: PointerEvent) {
@@ -60,6 +84,10 @@ onMounted(async () => {
   const gw = g?.width || 165
   const gh = g?.height || 315
   seed('gimbal', Math.max(8, W - gw - 16), Math.max(8, H - gh - 16))
+
+  // Push overlays back in-bounds whenever the view area resizes (shrinks).
+  resizeObs = new ResizeObserver(() => reclampOverlays())
+  resizeObs.observe(va)
 })
 
 // ArduPilot messages panel. The MSG button shows a red dot while a warning or
@@ -83,6 +111,7 @@ function toggleMessages() {
   showMessages.value = !showMessages.value
 }
 onUnmounted(() => {
+  resizeObs?.disconnect()
   if (warnTimer) clearTimeout(warnTimer)
 })
 
@@ -156,6 +185,7 @@ async function handleLand() {
       <!-- HUD overlay (draggable / scalable) — press anywhere on it to drag -->
       <div
         v-if="showHud"
+        ref="hudEl"
         data-fly-el
         class="absolute z-[1000] cursor-move"
         :style="styleFor('hud')"
