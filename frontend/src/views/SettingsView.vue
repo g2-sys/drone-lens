@@ -4,8 +4,11 @@ import { useTelemetry } from '@/composables/useTelemetry'
 import { useApi } from '@/composables/useApi'
 import { useToast } from '@/composables/useToast'
 import { useFlyLayout, type FlyEl } from '@/composables/useFlyLayout'
+import { useGimbalKeyboard } from '@/composables/useGimbalKeyboard'
 import ParamsView from '@/views/ParamsView.vue'
 import CalibrationView from '@/views/CalibrationView.vue'
+
+const { enabled: gimbalKeyboard, setEnabled: setGimbalKeyboard } = useGimbalKeyboard()
 
 const { layout: flyLayout, setScale: setFlyScale, SCALE_MIN: flyScaleMin, SCALE_MAX: flyScaleMax } = useFlyLayout()
 const flyEls: { key: FlyEl; label: string }[] = [
@@ -41,8 +44,8 @@ const videoCsi = ref('')
 const videoUsb = ref('')
 
 const sections = [
-  { id: 'connection', label: 'Connection' },
   { id: 'params', label: 'Parameters' },
+  { id: 'connection', label: 'Connection' },
   { id: 'calibration', label: 'Calibration' },
   { id: 'logging', label: 'Logging' },
   { id: 'map', label: 'Map' },
@@ -51,7 +54,7 @@ const sections = [
   { id: 'video', label: 'Video' },
   { id: 'about', label: 'About' },
 ]
-const activeSection = ref('connection')
+const activeSection = ref('params')
 
 // ---- Logging (FC log params + companion streaming status) ----------------
 const logLoading = ref(false)
@@ -380,6 +383,22 @@ onMounted(() => {
               class="w-full bg-drone-bg border border-drone-border rounded px-2 py-1.5 text-xs text-drone-text" />
           </div>
           <button class="w-full py-2 rounded-lg text-xs font-bold bg-drone-accent/20 text-drone-accent border border-drone-accent/50" @click="saveDisplaySettings">Save Display Settings</button>
+        </div>
+
+        <div class="bg-drone-surface border border-drone-border rounded-lg p-4 space-y-3">
+          <h2 class="text-sm font-bold text-drone-text">Gimbal</h2>
+          <label class="flex items-center justify-between">
+            <span class="text-sm text-drone-text">
+              Keyboard gimbal control
+              <span class="block text-[10px] text-drone-muted">Arrow keys pan/tilt · = zoom in · − zoom out (Fly page)</span>
+            </span>
+            <input
+              type="checkbox"
+              :checked="gimbalKeyboard"
+              class="accent-drone-accent"
+              @change="setGimbalKeyboard(($event.target as HTMLInputElement).checked)"
+            />
+          </label>
         </div>
 
         <div class="bg-drone-surface border border-drone-border rounded-lg p-4 space-y-3">

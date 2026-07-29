@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import nipplejs from 'nipplejs'
+import { useGimbalKeyboard } from '@/composables/useGimbalKeyboard'
+
+const { enabled: keyboardEnabled } = useGimbalKeyboard()
 
 const props = withDefaults(defineProps<{
   // Compact layout for the lower-right corner of the Fly view: a smaller stick,
@@ -122,15 +125,89 @@ function photo() {
   send('photo')
 }
 
+// --- Keyboard control (arrow keys pan/tilt, '=' zoom in, '-' zoom out) --------
+// Opt-in via Settings. Reuses the same axes/zoom plumbing as the on-screen stick.
+const ARROWS: Record<string, 'left' | 'right' | 'up' | 'down'> = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+}
+const pressedDirs = new Set<'left' | 'right' | 'up' | 'down'>()
+let zoomKey: string | null = null
+
+function recomputeAxes() {
+  axes.value.yaw = (pressedDirs.has('right') ? SPEED : 0) + (pressedDirs.has('left') ? -SPEED : 0)
+  axes.value.pitch = (pressedDirs.has('up') ? SPEED : 0) + (pressedDirs.has('down') ? -SPEED : 0)
+}
+
+function isTextTarget(e: KeyboardEvent): boolean {
+  const t = e.target as HTMLElement | null
+  if (!t) return false
+  return t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  if (!keyboardEnabled.value || e.repeat || isTextTarget(e)) return
+
+  const dir = ARROWS[e.key]
+  if (dir) {
+    e.preventDefault()
+    pressedDirs.add(dir)
+    recomputeAxes()
+    sendMove()
+    return
+  }
+
+  if (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '_') {
+    e.preventDefault()
+    if (zoomKey) return // already zooming in some direction
+    zoomKey = e.key
+    startZoom(e.key === '-' || e.key === '_' ? -1 : 1)
+  }
+}
+
+function onKeyUp(e: KeyboardEvent) {
+  const dir = ARROWS[e.key]
+  if (dir) {
+    if (pressedDirs.delete(dir)) {
+      recomputeAxes()
+      sendMove()
+    }
+    return
+  }
+
+  if (e.key === zoomKey) {
+    zoomKey = null
+    stopZoom()
+  }
+}
+
+// Stop the gimbal immediately if the feature is switched off mid-press.
+watch(keyboardEnabled, (on) => {
+  if (on) return
+  pressedDirs.clear()
+  recomputeAxes()
+  sendMove()
+  if (zoomKey) {
+    zoomKey = null
+    stopZoom()
+  }
+})
+
 onMounted(() => {
   connectWS()
   setTimeout(initJoystick, 100)
   sendInterval = setInterval(sendMove, 100)
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keyup', onKeyUp)
 })
 
 onUnmounted(() => {
   if (sendInterval) clearInterval(sendInterval)
   if (zoomInterval) clearInterval(zoomInterval)
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('keyup', onKeyUp)
   joystick?.destroy()
   ws?.close()
 })
