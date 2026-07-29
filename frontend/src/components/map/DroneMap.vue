@@ -190,9 +190,15 @@ watch(
   () => props.showZoom,
   (show) => {
     if (!map) return
-    // Snapshot the current visible extent so it can be restored at the new
-    // container size (Leaflet still reports the old size until invalidateSize).
-    pendingBounds = map.getBounds()
+    if (show) {
+      // → primary: restore the exact zoom from when it was last full-screen, so
+      // it zooms in by the same amount it zoomed out (no fitBounds drift).
+      pendingFit = { zoom: primaryZoom }
+    } else {
+      // → preview: remember the full-screen zoom, then fit the current extent.
+      primaryZoom = map.getZoom()
+      pendingFit = { bounds: map.getBounds() }
+    }
     if (!zoomControl) return
     if (show) zoomControl.addTo(map)
     else zoomControl.remove()
@@ -213,14 +219,18 @@ onMounted(() => {
       // settled at its FINAL size — otherwise a later resize tick would expand the
       // view again and the primary direction wouldn't zoom back in. Plain resizes
       // (no pendingBounds) just re-measure.
-      if (!pendingBounds) return
+      if (!pendingFit) return
       if (refitTimer) clearTimeout(refitTimer)
       refitTimer = setTimeout(() => {
         refitTimer = null
-        if (!map || !pendingBounds) return
+        if (!map || !pendingFit) return
         map.invalidateSize()
-        map.fitBounds(pendingBounds, { animate: false })
-        pendingBounds = null
+        if ('zoom' in pendingFit) {
+          map.setView(map.getCenter(), pendingFit.zoom, { animate: false })
+        } else {
+          map.fitBounds(pendingFit.bounds, { animate: false })
+        }
+        pendingFit = null
       }, 150)
     })
     resizeObserver.observe(mapContainer.value)
