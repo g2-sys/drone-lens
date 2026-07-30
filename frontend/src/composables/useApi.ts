@@ -28,6 +28,7 @@ export function useApi() {
     disarm: () => request('POST', '/api/command/disarm'),
     setMode: (mode: string) => request('POST', '/api/command/mode', { mode }),
     takeoff: (altitude: number) => request('POST', '/api/command/takeoff', { altitude }),
+    startMission: () => request('POST', '/api/command/mission/start'),
     rtl: () => request('POST', '/api/command/rtl'),
     land: () => request('POST', '/api/command/land'),
 

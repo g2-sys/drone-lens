@@ -132,6 +132,16 @@ function formatTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`
 }
 
+async function handleStartMission() {
+  if (!confirm('Start mission? This will switch to AUTO, ARM, and take off.')) return
+  try {
+    await api.startMission()
+    toast.success('Mission started')
+  } catch (e: any) {
+    toast.error(`Start failed: ${e.message}`)
+  }
+}
+
 async function handleRtl() {
   try {
     await api.rtl()
@@ -292,6 +302,15 @@ async function handleLand() {
           v-if="activeWarning"
           class="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-drone-danger border border-drone-surface"
         />
+      </button>
+
+      <!-- START mission -->
+      <button
+        class="py-2 px-3 rounded-lg text-sm font-bold bg-drone-success/20 text-drone-success border border-drone-success/50 disabled:opacity-40"
+        :disabled="telemetry.armed"
+        @click="handleStartMission"
+      >
+        START
       </button>
 
       <!-- RTL -->
