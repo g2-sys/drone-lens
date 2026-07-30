@@ -158,6 +158,13 @@ class MissionService:
         logger.info("Uploading %d mission items (incl. home slot)", count)
 
         req_types = ("MISSION_REQUEST_INT", "MISSION_REQUEST", "MISSION_ACK")
+
+        # Filter request/ACK by mission_type so a stray reply from a fence/rally transfer on the
+        # shared link can't be mistaken for a mission request or terminate this transfer early
+        # (which would silently truncate the mission). MAVLink1 lacks the field → default to accept.
+        want = mavutil.mavlink.MAV_MISSION_TYPE_MISSION
+        is_mission = lambda m: getattr(m, "mission_type", want) == want  # noqa: E731
+
         with self.mav.subscribe(list(req_types)) as sub:
             # Send count, then serve each item the vehicle requests until it ACKs.
             conn.mav.mission_count_send(
@@ -168,7 +175,7 @@ class MissionService:
 
             ack_msg = None
             while True:
-                msg = await sub.await_type(req_types, PROTOCOL_TIMEOUT)
+                msg = await sub.await_type(req_types, PROTOCOL_TIMEOUT, match=is_mission)
                 if msg is None:
                     raise TimeoutError("No MISSION_REQUEST/ACK from vehicle")
 

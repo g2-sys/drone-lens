@@ -165,6 +165,12 @@ class FenceService:
         }
         req_types = ("MISSION_REQUEST_INT", "MISSION_REQUEST", "MISSION_ACK")
 
+        # Filter request/ACK by mission_type so a stray reply from a mission/rally transfer on
+        # the shared link can't be mistaken for a fence request or terminate this transfer early
+        # (which would silently truncate the fence). MAVLink1 lacks the field → default to accept.
+        want = mavutil.mavlink.MAV_MISSION_TYPE_FENCE
+        is_fence = lambda m: getattr(m, "mission_type", want) == want  # noqa: E731
+
         with self.mav.subscribe(list(req_types)) as sub:
             conn.mav.mission_count_send(
                 conn.target_system, conn.target_component,
@@ -173,7 +179,7 @@ class FenceService:
 
             ack = None
             while True:
-                msg = await sub.await_type(req_types, PROTOCOL_TIMEOUT)
+                msg = await sub.await_type(req_types, PROTOCOL_TIMEOUT, match=is_fence)
                 if msg is None:
                     raise TimeoutError("No fence request/ACK from vehicle")
                 if msg.get_type() == "MISSION_ACK":

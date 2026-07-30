@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from pymavlink import mavutil
 
 from core.mavlink_manager import MAVLinkManager
+from services.param_service import ParamService
 
 logger = logging.getLogger("dronelens.rally")
 
@@ -37,8 +38,9 @@ class RallyService:
     Routes protocol replies through the manager's single receive loop via subscribe().
     """
 
-    def __init__(self, mav_manager: MAVLinkManager):
+    def __init__(self, mav_manager: MAVLinkManager, param_service: ParamService):
         self.mav = mav_manager
+        self.param_svc = param_service
         self._rally_points: list[RallyPoint] = []
 
     async def download_rally(self) -> list[RallyPoint]:
@@ -95,6 +97,12 @@ class RallyService:
         count = len(items)
         req_types = ("MISSION_REQUEST_INT", "MISSION_REQUEST", "MISSION_ACK")
 
+        # Filter request/ACK by mission_type so a stray reply from a mission/fence transfer on the
+        # shared link can't be mistaken for a rally request or terminate this transfer early
+        # (which would silently truncate the rally set). MAVLink1 lacks the field → default to accept.
+        want = mavutil.mavlink.MAV_MISSION_TYPE_RALLY
+        is_rally = lambda m: getattr(m, "mission_type", want) == want  # noqa: E731
+
         with self.mav.subscribe(list(req_types)) as sub:
             conn.mav.mission_count_send(
                 conn.target_system, conn.target_component,
@@ -103,7 +111,7 @@ class RallyService:
 
             ack = None
             while True:
-                msg = await sub.await_type(req_types, PROTOCOL_TIMEOUT)
+                msg = await sub.await_type(req_types, PROTOCOL_TIMEOUT, match=is_rally)
                 if msg is None:
                     raise TimeoutError("No rally request/ACK from vehicle")
                 if msg.get_type() == "MISSION_ACK":
@@ -127,6 +135,13 @@ class RallyService:
 
         if ack.type != mavutil.mavlink.MAV_MISSION_ACCEPTED:
             raise RuntimeError("Rally upload rejected")
+
+        # Keep HOME as an RTL return candidate. Without this, ArduPilot RTL always diverts to the
+        # nearest rally point (even a stray/leftover one) and lands there instead of returning home.
+        try:
+            await self.param_svc.set_param("RALLY_INCL_HOME", 1.0)
+        except Exception as e:  # non-fatal: param may be absent on some firmware
+            logger.warning("Could not set RALLY_INCL_HOME: %s", e)
 
         self._rally_points = items
         logger.info("Rally uploaded (%d points)", count)

@@ -101,7 +101,7 @@ async def lifespan(app: FastAPI):
     set_fence_service(fence_svc)
 
     # Initialize rally service
-    rally_svc = RallyService(mav_manager)
+    rally_svc = RallyService(mav_manager, param_svc)
     set_rally_service(rally_svc)
 
     # Initialize calibration service

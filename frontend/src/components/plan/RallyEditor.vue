@@ -7,14 +7,22 @@ const props = defineProps<{ map: L.Map; active: boolean }>()
 
 const { rallyPoints, clearAll, showEraseConfirm } = usePlan()
 
-const showList = ref(false)
-const defaultAlt = ref(30)
-const editingIndex = ref<number | null>(null)
-const editAlt = ref(30)
-
 const ALT_MIN = 5
 const ALT_MAX = 500
 const ALT_STEP = 5
+
+// Persist the default rally altitude so it isn't silently reset to 30m on every remount.
+const RALLY_ALT_KEY = 'dronelens.rally.defaultAlt'
+function loadDefaultAlt(): number {
+  const v = Number(localStorage.getItem(RALLY_ALT_KEY))
+  return Number.isFinite(v) && v >= ALT_MIN && v <= ALT_MAX ? v : 30
+}
+
+const showList = ref(false)
+const defaultAlt = ref(loadDefaultAlt())
+const editingIndex = ref<number | null>(null)
+const editAlt = ref(defaultAlt.value)
+watch(defaultAlt, (v) => localStorage.setItem(RALLY_ALT_KEY, String(v)))
 function stepAlt(delta: number) {
   const v = (defaultAlt.value || 0) + delta
   defaultAlt.value = Math.min(ALT_MAX, Math.max(ALT_MIN, v))
